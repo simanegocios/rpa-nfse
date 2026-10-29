@@ -17,6 +17,11 @@ load_dotenv()
 CERT_ORIGIN = os.environ["CERT_ORIGIN_HOMOLOGACAO"]
 CERT_LOGIN_URL = f"{CERT_ORIGIN}/EmissorNacional/Certificado"
 DPS_PEOPLE_URL = os.environ["DPS_PEOPLE_URL_HOMOLOGACAO"]
+# Emissão é definitiva: só clica em emitir com EMIT_NFSE=true no .env
+EMIT_NFSE = os.environ.get("EMIT_NFSE", "false").strip().lower() == "true"
+DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
+# Tempo máximo para a pessoa resolver o hCaptcha do download do DANFSe
+CAPTCHA_TIMEOUT_MS = 5 * 60 * 1000
 
 
 def open_context(browser: Browser, pfx_path: str, passphrase: str):
@@ -158,6 +163,33 @@ def fill_values_step(page: Page, invoice: Invoice):
     # Seção - Valor aproximado dos tributos: "Informar alíquota do Simples Nacional"
     check_radio(page, "ValorTributos.TipoValorTributos", "4")
     page.locator("#ValorTributos_AliquotaSN").fill(format_decimal(invoice.simples_rate))
+    page.get_by_role("button", name="Avançar").click()
+
+
+def emit_step(page: Page):
+    # Tela de revisão: o botão "Prosseguir" emite a NFS-e de forma definitiva
+    page.locator("#btnProsseguir").click()
+    page.get_by_text("A NFS-e foi gerada com sucesso").wait_for(timeout=60_000)
+
+
+def download_danfse(page: Page, dest_dir: Path) -> Path:
+    # O download do DANFSe exige hCaptcha: o script espera a pessoa resolver o
+    # desafio na janela do navegador e só então confirma e salva o PDF
+    page.get_by_role("link", name="Baixar DANFSe").click()
+    print("Resolva o captcha na janela do navegador para baixar o DANFSe...")
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('textarea[name=\"h-captcha-response\"]')].some(t => t.value)",
+        timeout=CAPTCHA_TIMEOUT_MS,
+    )
+    with page.expect_download() as download_info:
+        page.get_by_role("button", name="Confirmar").click()
+    download = download_info.value
+    # O Playwright guarda o arquivo numa pasta temporária apagada ao fechar o
+    # navegador; save_as copia para a pasta definitiva
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    path = dest_dir / download.suggested_filename
+    download.save_as(path)
+    return path
 
 
 def main():
@@ -174,9 +206,14 @@ def main():
             fill_people_step(page, invoice)
             fill_service_step(page, invoice)
             fill_values_step(page, invoice)
-            # Pausa para conferir o preenchimento (e gravar as próximas etapas);
-            # clique em "Resume" no Inspector para seguir para a próxima nota
-            page.pause()
+            if not EMIT_NFSE:
+                # Modo de conferência: para na revisão sem emitir; clique em
+                # "Resume" no Inspector para seguir para a próxima nota
+                print("EMIT_NFSE desligado: conferindo a revisão sem emitir")
+                page.pause()
+                continue
+            emit_step(page)
+            print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
 
         context.close()
         browser.close()

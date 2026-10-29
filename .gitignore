@@ -5,3 +5,4 @@
 !/solicitacoes/*.exemplo.csv
 __pycache__
 
+/notas-emitidas/
