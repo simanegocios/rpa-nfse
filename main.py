@@ -1,6 +1,7 @@
 import os
 import re
 import unicodedata
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable
 
@@ -99,6 +100,17 @@ def select_city(page: Page, select_id: str, city: str, state: str):
     pick_select2_option(options, lambda text: normalize_text(text) == expected, f"Município {city}/{state}")
 
 
+def check_radio(page: Page, name: str, value: str):
+    # Os radios do portal repetem o mesmo id e ficam escondidos atrás de um
+    # ícone; clica no <label> que envolve o input com o name/value desejado
+    page.locator(f'label:has(input[name="{name}"][value="{value}"])').click()
+
+
+def format_decimal(value: Decimal) -> str:
+    # Converte Decimal("1234.5") para "1234,50": os campos do portal usam 2 casas
+    return f"{value:.2f}".replace(".", ",")
+
+
 def fill_people_step(page: Page, invoice: Invoice):
     page.goto(DPS_PEOPLE_URL)
     # O Tab sai do campo e fecha o calendário
@@ -124,6 +136,28 @@ def fill_service_step(page: Page, invoice: Invoice):
     # Imunidade, exportação ou não incidência: "Não"
     page.locator("#pnlServicoPrestado").get_by_text("Não", exact=True).click()
     page.locator("#ServicoPrestado_Descricao").fill(invoice.description)
+    page.get_by_role("button", name="Avançar").click()
+
+
+def fill_values_step(page: Page, invoice: Invoice):
+    # Seção - Valores do Fornecimento/Serviço Prestado
+    page.locator("#Valores_ValorServico").fill(format_decimal(invoice.amount))
+    # O Tab sai do campo; só então o portal habilita as perguntas do ISSQN
+    page.locator("#Valores_ValorServico").press("Tab")
+    # Seção - ISSQN 
+    # Chech box - Há retenção do ISSQN pelo Tomador ou pelo Intermediário? (N/S)
+    if invoice.iss_withheld:
+        # Com retenção, o portal pede quem retém; esses campos ainda não foram mapeados
+        raise NotImplementedError("iss_withheld = Sim ainda não é suportado")
+    check_radio(page, "ISSQN.HaRetencao", "0")
+    # Seção - Outros tributos
+    # Situação Tributária do PIS/COFINS: "00 - Nenhum"
+    select_chosen(page, "TributacaoFederal_PISCofins_SituacaoTributaria", "0")
+    # Tipo de retenção do PIS/COFINS/CSLL: "0 - PIS/COFINS/CSLL Não Retidos"
+    select_chosen(page, "TributacaoFederal_PISCofins_TipoRetencao", "0")
+    # Seção - Valor aproximado dos tributos: "Informar alíquota do Simples Nacional"
+    check_radio(page, "ValorTributos.TipoValorTributos", "4")
+    page.locator("#ValorTributos_AliquotaSN").fill(format_decimal(invoice.simples_rate))
 
 
 def main():
@@ -139,6 +173,7 @@ def main():
         for invoice in invoices:
             fill_people_step(page, invoice)
             fill_service_step(page, invoice)
+            fill_values_step(page, invoice)
             # Pausa para conferir o preenchimento (e gravar as próximas etapas);
             # clique em "Resume" no Inspector para seguir para a próxima nota
             page.pause()

@@ -29,11 +29,30 @@ class Invoice:
     municipal_code: str  # código complementar municipal, ex.: 04.12.01.001
     description: str
     amount: Decimal
+    iss_withheld: bool  # "Sim"/"Não": há retenção do ISSQN pelo tomador/intermediário
+    simples_rate: Decimal  # alíquota do Simples Nacional em %, ex.: 8,79
 
 
 def parse_amount(value: str) -> Decimal:
     # Converte o formato pt-BR "1.234,56" para Decimal("1234.56")
     return Decimal(value.strip().replace(".", "").replace(",", "."))
+
+
+def parse_two_decimals(value: str, field: str) -> Decimal:
+    # Os campos de valor e percentual do portal têm máscara de 2 casas: com mais
+    # casas a máscara desloca os dígitos ("0,879" vira "8,79"), então recusamos
+    number = parse_amount(value)
+    if number != number.quantize(Decimal("0.01")):
+        raise ValueError(f"{field} inválido: {value!r} (use no máximo 2 casas decimais)")
+    return number
+
+
+def parse_simples_rate(value: str) -> Decimal:
+    # Alíquota em %: maior que zero e menor que 100
+    rate = parse_two_decimals(value, "simples_rate")
+    if not 0 < rate < 100:
+        raise ValueError(f"simples_rate inválido: {value!r} (use um percentual entre 0 e 100)")
+    return rate
 
 
 def parse_competence_date(value: str) -> str:
@@ -82,7 +101,9 @@ def parse_row(row: dict[str, str]) -> Invoice:
         service_code=row["service_code"].strip(),
         municipal_code=row["municipal_code"].strip(),
         description=row["description"].strip(),
-        amount=parse_amount(row["amount"]),
+        amount=parse_two_decimals(row["amount"], "amount"),
+        iss_withheld=parse_yes_no(row["iss_withheld"]),
+        simples_rate=parse_simples_rate(row["simples_rate"]),
     )
 
 
