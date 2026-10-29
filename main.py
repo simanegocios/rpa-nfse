@@ -4,12 +4,15 @@ from pathlib import Path
 from dotenv import load_dotenv
 from playwright.sync_api import sync_playwright
 
+from invoices import Invoice, load_invoices
+
 # Carrega as variáveis de ambiente do arquivo .env (certificado, senha, etc.)
 load_dotenv()
 
 # Origem que exige o certificado: apenas esquema + host, SEM caminho
 CERT_ORIGIN = "https://certificado.producaorestrita.nfse.gov.br"
 CERT_LOGIN_URL = f"{CERT_ORIGIN}/EmissorNacional/Certificado"
+DPS_PEOPLE_URL = "https://www.producaorestrita.nfse.gov.br/EmissorNacional/DPS/Pessoas"
 
 
 def open_context(browser, pfx_path: str, passphrase: str):
@@ -25,17 +28,88 @@ def open_context(browser, pfx_path: str, passphrase: str):
     )
 
 
-with sync_playwright() as pw:
-    browser = pw.chromium.launch(headless=False)
-    context = open_context(browser, os.environ["CERT_PATH"], os.environ["CERT_PASSPHRASE"])
-    page = context.new_page()
-
+def login(page):
     # Vai direto para a rota de login por certificado (alternativa: abrir Login e clicar no botão)
     page.goto(CERT_LOGIN_URL)
     page.wait_for_load_state("networkidle")
     print(page.url, page.title())
 
 
-    page.goto("https://www.producaorestrita.nfse.gov.br/EmissorNacional/DPS/Pessoas")
-    context.close()
-    browser.close()
+def select_chosen(page, select_id: str, value: str):
+    # Campos Chosen.js: define o valor no <select> escondido e atualiza o
+    # componente visual; o "change" dispara as regras do portal
+    page.evaluate(
+        "([s, v]) => jQuery(s).val(v).trigger('change').trigger('chosen:updated')",
+        [f"#{select_id}", value],
+    )
+
+
+def select_chosen_by_text(page, select_id: str, text: str):
+    # Para listas Chosen carregadas depois de outro campo: espera a opção
+    # aparecer no <select> e seleciona pelo value dela
+    option = page.locator(f"#{select_id} option", has_text=text).first
+    option.wait_for(state="attached")
+    select_chosen(page, select_id, option.get_attribute("value"))
+
+
+def select_select2(page, select_id: str, query: str, option_text: str):
+    # Campos select2 buscam as opções no servidor: abre a lista, digita a
+    # busca e clica no resultado que contém o texto esperado
+    page.locator(f"#{select_id} + .select2 .select2-selection").click()
+    page.locator(".select2-container--open .select2-search__field").fill(query)
+    page.locator(
+        ".select2-container--open .select2-results__option:not(.loading-results)",
+        has_text=option_text,
+    ).first.click()
+
+
+def fill_people_step(page, invoice: Invoice):
+    page.goto(DPS_PEOPLE_URL)
+    # O Tab sai do campo e fecha o calendário
+    page.locator("#DataCompetencia").fill(invoice.competence_date)
+    page.locator("#DataCompetencia").press("Tab")
+    if invoice.ibs_cbs_info:
+        # Os campos extras de IBS/CBS ainda não foram mapeados
+        raise NotImplementedError("ibs_cbs_info = Sim ainda não é suportado")
+    page.locator("#pnlInfoIBSCBS").get_by_text("Não", exact=True).click()
+    select_chosen(page, "SimplesNacional_RegimeApuracaoTributosSN", invoice.simples_regime)
+    # O nome do tomador é somente leitura: o portal preenche a partir da busca do CPF/CNPJ
+    page.locator("#Tomador_Inscricao").fill(invoice.taker_document)
+    page.locator("#btn_Tomador_Inscricao_pesquisar").click()
+    page.wait_for_function("() => document.querySelector('#Tomador_Nome').value !== ''")
+    page.get_by_role("button", name="Avançar").click()
+
+
+def fill_service_step(page, invoice: Invoice):
+    select_select2(page, "LocalPrestacao_CodigoMunicipioPrestacao", invoice.service_city, invoice.service_city)
+    select_select2(page, "ServicoPrestado_CodigoTributacaoNacional", invoice.service_code, invoice.service_code)
+    # O código complementar só é carregado depois do código de tributação nacional
+    select_chosen_by_text(page, "ServicoPrestado_CodigoComplementarMunicipal", invoice.municipal_code)
+    # Imunidade, exportação ou não incidência: "Não"
+    page.locator("#pnlServicoPrestado").get_by_text("Não", exact=True).click()
+    page.locator("#ServicoPrestado_Descricao").fill(invoice.description)
+
+
+def main():
+    invoices = load_invoices(os.environ["INVOICES_PATH"])
+    print(f"{len(invoices)} nota(s) carregada(s) de {os.environ['INVOICES_PATH']}")
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=False)
+        context = open_context(browser, os.environ["CERT_PATH"], os.environ["CERT_PASSPHRASE"])
+        page = context.new_page()
+        login(page)
+
+        for invoice in invoices:
+            fill_people_step(page, invoice)
+            fill_service_step(page, invoice)
+            # Pausa para conferir o preenchimento (e gravar as próximas etapas);
+            # clique em "Resume" no Inspector para seguir para a próxima nota
+            page.pause()
+
+        context.close()
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
