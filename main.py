@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Browser, Page, sync_playwright
 
 from invoices import Invoice, load_invoices
 
@@ -15,7 +15,7 @@ CERT_LOGIN_URL = f"{CERT_ORIGIN}/EmissorNacional/Certificado"
 DPS_PEOPLE_URL = "https://www.producaorestrita.nfse.gov.br/EmissorNacional/DPS/Pessoas"
 
 
-def open_context(browser, pfx_path: str, passphrase: str):
+def open_context(browser: Browser, pfx_path: str, passphrase: str):
     # Cria um contexto isolado com o certificado A1; o Playwright o apresenta
     # no handshake TLS, então o seletor de certificados do Chrome não aparece
     return browser.new_context(
@@ -28,14 +28,14 @@ def open_context(browser, pfx_path: str, passphrase: str):
     )
 
 
-def login(page):
+def login(page: Page):
     # Vai direto para a rota de login por certificado (alternativa: abrir Login e clicar no botão)
     page.goto(CERT_LOGIN_URL)
     page.wait_for_load_state("networkidle")
     print(page.url, page.title())
 
 
-def select_chosen(page, select_id: str, value: str):
+def select_chosen(page: Page, select_id: str, value: str):
     # Campos Chosen.js: define o valor no <select> escondido e atualiza o
     # componente visual; o "change" dispara as regras do portal
     page.evaluate(
@@ -44,7 +44,7 @@ def select_chosen(page, select_id: str, value: str):
     )
 
 
-def select_chosen_by_text(page, select_id: str, text: str):
+def select_chosen_by_text(page: Page, select_id: str, text: str):
     # Para listas Chosen carregadas depois de outro campo: espera a opção
     # aparecer no <select> e seleciona pelo value dela
     option = page.locator(f"#{select_id} option", has_text=text).first
@@ -52,7 +52,7 @@ def select_chosen_by_text(page, select_id: str, text: str):
     select_chosen(page, select_id, option.get_attribute("value"))
 
 
-def select_select2(page, select_id: str, query: str, option_text: str):
+def select_select2(page: Page, select_id: str, query: str, option_text: str):
     # Campos select2 buscam as opções no servidor: abre a lista, digita a
     # busca e clica no resultado que contém o texto esperado
     page.locator(f"#{select_id} + .select2 .select2-selection").click()
@@ -63,7 +63,7 @@ def select_select2(page, select_id: str, query: str, option_text: str):
     ).first.click()
 
 
-def fill_people_step(page, invoice: Invoice):
+def fill_people_step(page: Page, invoice: Invoice):
     page.goto(DPS_PEOPLE_URL)
     # O Tab sai do campo e fecha o calendário
     page.locator("#DataCompetencia").fill(invoice.competence_date)
@@ -80,7 +80,7 @@ def fill_people_step(page, invoice: Invoice):
     page.get_by_role("button", name="Avançar").click()
 
 
-def fill_service_step(page, invoice: Invoice):
+def fill_service_step(page: Page, invoice: Invoice):
     select_select2(page, "LocalPrestacao_CodigoMunicipioPrestacao", invoice.service_city, invoice.service_city)
     select_select2(page, "ServicoPrestado_CodigoTributacaoNacional", invoice.service_code, invoice.service_code)
     # O código complementar só é carregado depois do código de tributação nacional
