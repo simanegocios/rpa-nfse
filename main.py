@@ -1,8 +1,11 @@
 import os
+import re
+import unicodedata
 from pathlib import Path
+from typing import Callable
 
 from dotenv import load_dotenv
-from playwright.sync_api import Browser, Page, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, sync_playwright
 
 from invoices import Invoice, load_invoices
 
@@ -52,15 +55,48 @@ def select_chosen_by_text(page: Page, select_id: str, text: str):
     select_chosen(page, select_id, option.get_attribute("value"))
 
 
-def select_select2(page: Page, select_id: str, query: str, option_text: str):
-    # Campos select2 buscam as opções no servidor: abre a lista, digita a
-    # busca e clica no resultado que contém o texto esperado
+def search_select2(page: Page, select_id: str, query: str) -> Locator:
+    # Campos select2 buscam as opções no servidor: abre a lista, digita a busca
+    # e espera a resposta (requisição com "_type=query") antes de ler os resultados
     page.locator(f"#{select_id} + .select2 .select2-selection").click()
-    page.locator(".select2-container--open .select2-search__field").fill(query)
-    page.locator(
-        ".select2-container--open .select2-results__option:not(.loading-results)",
-        has_text=option_text,
-    ).first.click()
+    with page.expect_response(lambda r: "_type=query" in r.url):
+        page.locator(".select2-container--open .select2-search__field").fill(query)
+    page.locator(".select2-container--open .loading-results").wait_for(state="detached")
+    return page.locator(".select2-container--open .select2-results__option--selectable")
+
+
+def normalize_text(text: str) -> str:
+    # Remove acentos, ignora maiúsculas/minúsculas e trata hífen e apóstrofo
+    # como espaço: "São João del-Rei" e "sao joao del rei" ficam iguais
+    without_accents = "".join(
+        c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)
+    )
+    return " ".join(re.sub(r"[-'’]", " ", without_accents).casefold().split())
+
+
+def pick_select2_option(options: Locator, matches: Callable[[str], bool], description: str):
+    # Clica na primeira opção aceita por "matches"; sem ela, falha na hora
+    # listando o que o portal devolveu (em vez de esperar o timeout do clique)
+    texts = options.all_inner_texts()
+    for index, text in enumerate(texts):
+        if matches(text):
+            options.nth(index).click()
+            return
+    raise ValueError(f"{description} não encontrado. Resultados do portal: {', '.join(texts) or 'nenhum'}")
+
+
+def select_select2(page: Page, select_id: str, query: str, option_text: str):
+    # Escolhe o resultado que contém o texto esperado (ex.: código de tributação)
+    options = search_select2(page, select_id, query)
+    pick_select2_option(options, lambda text: option_text in text, repr(option_text))
+
+
+def select_city(page: Page, select_id: str, city: str, state: str):
+    # Digita só o nome da cidade (a busca do portal não aceita a "/") e escolhe
+    # o resultado igual a "Cidade/UF", sem diferenciar acentos nem maiúsculas
+    options = search_select2(page, select_id, city)
+    expected = normalize_text(f"{city}/{state}")
+    pick_select2_option(options, lambda text: normalize_text(text) == expected, f"Município {city}/{state}")
 
 
 def fill_people_step(page: Page, invoice: Invoice):
@@ -81,7 +117,7 @@ def fill_people_step(page: Page, invoice: Invoice):
 
 
 def fill_service_step(page: Page, invoice: Invoice):
-    select_select2(page, "LocalPrestacao_CodigoMunicipioPrestacao", invoice.service_city, invoice.service_city)
+    select_city(page, "LocalPrestacao_CodigoMunicipioPrestacao", invoice.service_city, invoice.service_state)
     select_select2(page, "ServicoPrestado_CodigoTributacaoNacional", invoice.service_code, invoice.service_code)
     # O código complementar só é carregado depois do código de tributação nacional
     select_chosen_by_text(page, "ServicoPrestado_CodigoComplementarMunicipal", invoice.municipal_code)

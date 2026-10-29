@@ -7,6 +7,12 @@ from pathlib import Path
 # Códigos aceitos no campo "Regime de apuração dos tributos no Simples Nacional"
 SIMPLES_REGIMES = {"1", "2", "3"}
 
+# UFs aceitas na coluna service_city (formato Cidade/UF)
+STATES = {
+    "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
+    "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
+}
+
 
 @dataclass
 class Invoice:
@@ -17,7 +23,8 @@ class Invoice:
     simples_regime: str  # 1, 2 ou 3 (value do <select> no portal)
     taker_document: str
     taker_name: str
-    service_city: str  # município de prestação, como aparece na busca do portal
+    service_city: str  # município de prestação, sem a UF (é o texto digitado na busca)
+    service_state: str  # UF do município, usada para escolher o resultado exato
     service_code: str  # código de tributação nacional, ex.: 04.12.01
     municipal_code: str  # código complementar municipal, ex.: 04.12.01.001
     description: str
@@ -52,23 +59,34 @@ def parse_simples_regime(value: str) -> str:
     return code
 
 
+def parse_city_state(value: str) -> tuple[str, str]:
+    # Separa "Rio Claro/RJ" em ("Rio Claro", "RJ"); a busca do portal não aceita a "/"
+    city, sep, state = value.strip().rpartition("/")
+    city, state = city.strip(), state.strip().upper()
+    if not sep or not city or state not in STATES:
+        raise ValueError(f"service_city inválido: {value!r} (use Cidade/UF, ex.: Rio Claro/RJ)")
+    return city, state
+
+
+def parse_row(row: dict[str, str]) -> Invoice:
+    service_city, service_state = parse_city_state(row["service_city"])
+    return Invoice(
+        issuer_cnpj=row["issuer_cnpj"].strip(),
+        competence_date=parse_competence_date(row["competence_date"]),
+        ibs_cbs_info=parse_yes_no(row["ibs_cbs_info"]),
+        simples_regime=parse_simples_regime(row["simples_regime"]),
+        taker_document=row["taker_document"].strip(),
+        taker_name=row["taker_name"].strip(),
+        service_city=service_city,
+        service_state=service_state,
+        service_code=row["service_code"].strip(),
+        municipal_code=row["municipal_code"].strip(),
+        description=row["description"].strip(),
+        amount=parse_amount(row["amount"]),
+    )
+
+
 def load_invoices(path: str) -> list[Invoice]:
     # utf-8-sig aceita o BOM que o Excel grava; ";" é o separador do Excel pt-BR
     with Path(path).open(newline="", encoding="utf-8-sig") as f:
-        rows = csv.DictReader(f, delimiter=";")
-        return [
-            Invoice(
-                issuer_cnpj=row["issuer_cnpj"].strip(),
-                competence_date=parse_competence_date(row["competence_date"]),
-                ibs_cbs_info=parse_yes_no(row["ibs_cbs_info"]),
-                simples_regime=parse_simples_regime(row["simples_regime"]),
-                taker_document=row["taker_document"].strip(),
-                taker_name=row["taker_name"].strip(),
-                service_city=row["service_city"].strip(),
-                service_code=row["service_code"].strip(),
-                municipal_code=row["municipal_code"].strip(),
-                description=row["description"].strip(),
-                amount=parse_amount(row["amount"]),
-            )
-            for row in rows
-        ]
+        return [parse_row(row) for row in csv.DictReader(f, delimiter=";")]
