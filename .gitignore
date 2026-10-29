@@ -1,7 +1,7 @@
 .venv/
 .env
 /certificados/
-/dados/*
-!/dados/*.exemplo.csv
+/solicitacoes/*
+!/solicitacoes/*.exemplo.csv
 __pycache__
 

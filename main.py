@@ -10,9 +10,9 @@ from invoices import Invoice, load_invoices
 load_dotenv()
 
 # Origem que exige o certificado: apenas esquema + host, SEM caminho
-CERT_ORIGIN = "https://certificado.producaorestrita.nfse.gov.br"
+CERT_ORIGIN = os.environ["CERT_ORIGIN_HOMOLOGACAO"]
 CERT_LOGIN_URL = f"{CERT_ORIGIN}/EmissorNacional/Certificado"
-DPS_PEOPLE_URL = "https://www.producaorestrita.nfse.gov.br/EmissorNacional/DPS/Pessoas"
+DPS_PEOPLE_URL = os.environ["DPS_PEOPLE_URL_HOMOLOGACAO"]
 
 
 def open_context(browser: Browser, pfx_path: str, passphrase: str):
