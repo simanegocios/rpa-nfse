@@ -13,10 +13,18 @@ from invoices import Invoice, load_invoices
 # Carrega as variáveis de ambiente do arquivo .env (certificado, senha, etc.)
 load_dotenv()
 
+# Ambiente do portal: AMBIENTE=homologacao ou producao no .env; escolhe o
+# sufixo das variáveis (ex.: CERT_ORIGIN_HOMOLOGACAO ou CERT_ORIGIN_PRODUCAO)
+ENVIRONMENTS = {"homologacao": "HOMOLOGACAO", "producao": "PRODUCAO"}
+ENVIRONMENT = os.environ.get("AMBIENTE", "").strip().lower()
+if ENVIRONMENT not in ENVIRONMENTS:
+    raise ValueError(f"AMBIENTE inválido no .env: {ENVIRONMENT!r} (use homologacao ou producao)")
+ENV_SUFFIX = ENVIRONMENTS[ENVIRONMENT]
+
 # Origem que exige o certificado: apenas esquema + host, SEM caminho
-CERT_ORIGIN = os.environ["CERT_ORIGIN_HOMOLOGACAO"]
+CERT_ORIGIN = os.environ[f"CERT_ORIGIN_{ENV_SUFFIX}"]
 CERT_LOGIN_URL = f"{CERT_ORIGIN}/EmissorNacional/Certificado"
-DPS_PEOPLE_URL = os.environ["DPS_PEOPLE_URL_HOMOLOGACAO"]
+DPS_PEOPLE_URL = os.environ[f"DPS_PEOPLE_URL_{ENV_SUFFIX}"]
 # Emissão é definitiva: só clica em emitir com EMIT_NFSE=true no .env
 EMIT_NFSE = os.environ.get("EMIT_NFSE", "false").strip().lower() == "true"
 DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
@@ -116,15 +124,28 @@ def format_decimal(value: Decimal) -> str:
     return f"{value:.2f}".replace(".", ",")
 
 
-def fill_people_step(page: Page, invoice: Invoice):
-    page.goto(DPS_PEOPLE_URL)
-    # O Tab sai do campo e fecha o calendário
-    page.locator("#DataCompetencia").fill(invoice.competence_date)
-    page.locator("#DataCompetencia").press("Tab")
+def answer_ibs_cbs(page: Page, invoice: Invoice):
+    # Pergunta "Preencher as informações IBS/CBS?"
     if invoice.ibs_cbs_info:
         # Os campos extras de IBS/CBS ainda não foram mapeados
         raise NotImplementedError("ibs_cbs_info = Sim ainda não é suportado")
     page.locator("#pnlInfoIBSCBS").get_by_text("Não", exact=True).click()
+
+
+def fill_people_step(page: Page, invoice: Invoice):
+    page.goto(DPS_PEOPLE_URL)
+    # A ordem muda entre os ambientes: na produção a pergunta do IBS/CBS vem
+    # antes da data; na homologação ela só aparece depois da data. O script
+    # olha a tela e responde na ordem em que os campos aparecem
+    ibs_cbs_no = page.locator("#pnlInfoIBSCBS").get_by_text("Não", exact=True)
+    page.locator("#DataCompetencia:enabled").or_(ibs_cbs_no).first.wait_for()
+    if ibs_cbs_no.is_visible():
+        answer_ibs_cbs(page, invoice)
+    # O Tab sai do campo e fecha o calendário
+    page.locator("#DataCompetencia").fill(invoice.competence_date)
+    page.locator("#DataCompetencia").press("Tab")
+    if page.locator('input[name="PreencherInfoIBSCBS"]:checked').count() == 0:
+        answer_ibs_cbs(page, invoice)
     select_chosen(page, "SimplesNacional_RegimeApuracaoTributosSN", invoice.simples_regime)
     # O nome do tomador é somente leitura: o portal preenche a partir da busca do CPF/CNPJ
     page.locator("#Tomador_Inscricao").fill(invoice.taker_document)
@@ -193,6 +214,7 @@ def download_danfse(page: Page, dest_dir: Path) -> Path:
 
 
 def main():
+    print(f"Ambiente: {ENVIRONMENT} | Emissão: {'LIGADA' if EMIT_NFSE else 'desligada'}")
     invoices = load_invoices(os.environ["INVOICES_PATH"])
     print(f"{len(invoices)} nota(s) carregada(s) de {os.environ['INVOICES_PATH']}")
 
