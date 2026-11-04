@@ -1,8 +1,9 @@
 import csv
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Callable
 
 # Códigos aceitos no campo "Regime de apuração dos tributos no Simples Nacional"
 SIMPLES_REGIMES = {"1", "2", "3"}
@@ -12,6 +13,18 @@ STATES = {
     "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
     "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
 }
+
+# Colunas obrigatórias no cabeçalho da planilha, na ordem da tela do portal
+COLUMNS = (
+    "issuer_cnpj", "competence_date", "ibs_cbs_info", "simples_regime", "taker_document",
+    "taker_name", "service_city", "service_code", "municipal_code", "description",
+    "amount", "iss_withheld", "simples_rate",
+)
+
+
+class InvoiceReadError(ValueError):
+    # Erro de leitura da planilha com a posição (linha e coluna) da célula com problema
+    pass
 
 
 @dataclass
@@ -34,30 +47,38 @@ class Invoice:
 
 
 def parse_amount(value: str) -> Decimal:
-    # Converte o formato pt-BR "1.234,56" para Decimal("1234.56")
-    return Decimal(value.strip().replace(".", "").replace(",", "."))
+    # Converte o formato pt-BR "1.234,56" para Decimal("1234.56"). Aceita "R$" e
+    # espaços (inclusive o não separável), que o Sheets/Excel incluem ao formatar como moeda
+    text = "".join(value.replace("R$", "").split())
+    try:
+        return Decimal(text.replace(".", "").replace(",", "."))
+    except InvalidOperation:
+        raise ValueError(f"número inválido: {value!r} (use o formato 1.234,56)") from None
 
 
-def parse_two_decimals(value: str, field: str) -> Decimal:
+def parse_two_decimals(value: str) -> Decimal:
     # Os campos de valor e percentual do portal têm máscara de 2 casas: com mais
     # casas a máscara desloca os dígitos ("0,879" vira "8,79"), então recusamos
     number = parse_amount(value)
     if number != number.quantize(Decimal("0.01")):
-        raise ValueError(f"{field} inválido: {value!r} (use no máximo 2 casas decimais)")
+        raise ValueError(f"valor inválido: {value!r} (use no máximo 2 casas decimais)")
     return number
 
 
 def parse_simples_rate(value: str) -> Decimal:
-    # Alíquota em %: maior que zero e menor que 100
-    rate = parse_two_decimals(value, "simples_rate")
+    # Alíquota em %: maior que zero e menor que 100; aceita "4,50%" (formato de percentual do Sheets)
+    rate = parse_two_decimals(value.replace("%", ""))
     if not 0 < rate < 100:
-        raise ValueError(f"simples_rate inválido: {value!r} (use um percentual entre 0 e 100)")
+        raise ValueError(f"alíquota inválida: {value!r} (use um percentual entre 0 e 100)")
     return rate
 
 
 def parse_competence_date(value: str) -> str:
     # Valida a data e devolve no formato dd/mm/aaaa esperado pelo portal
-    return datetime.strptime(value.strip(), "%d/%m/%Y").strftime("%d/%m/%Y")
+    try:
+        return datetime.strptime(value.strip(), "%d/%m/%Y").strftime("%d/%m/%Y")
+    except ValueError:
+        raise ValueError(f"data inválida: {value!r} (use dd/mm/aaaa)") from None
 
 
 def parse_yes_no(value: str) -> bool:
@@ -74,7 +95,7 @@ def parse_simples_regime(value: str) -> str:
     # Garante que o código existe entre as opções do portal
     code = value.strip()
     if code not in SIMPLES_REGIMES:
-        raise ValueError(f"simples_regime inválido: {code!r} (use 1, 2 ou 3)")
+        raise ValueError(f"regime inválido: {code!r} (use 1, 2 ou 3)")
     return code
 
 
@@ -83,31 +104,70 @@ def parse_city_state(value: str) -> tuple[str, str]:
     city, sep, state = value.strip().rpartition("/")
     city, state = city.strip(), state.strip().upper()
     if not sep or not city or state not in STATES:
-        raise ValueError(f"service_city inválido: {value!r} (use Cidade/UF, ex.: Rio Claro/RJ)")
+        raise ValueError(f"município inválido: {value!r} (use Cidade/UF, ex.: Rio Claro/RJ)")
     return city, state
 
 
-def parse_row(row: dict[str, str]) -> Invoice:
-    service_city, service_state = parse_city_state(row["service_city"])
+def parse_text(value: str) -> str:
+    return value.strip()
+
+
+def read_field(row: dict[str, str], line: int, column: str, parser: Callable[[str], object]):
+    # Aplica o parser na célula e, em caso de erro, informa a linha e a coluna
+    try:
+        return parser(row[column])
+    except ValueError as error:
+        raise InvoiceReadError(f"Linha {line}, coluna {column}: {error}") from error
+
+
+def parse_row(row: dict[str, str], line: int) -> Invoice:
+    # Com menos células que o cabeçalho o DictReader preenche com None; com mais,
+    # guarda as sobras na chave None. Os dois casos costumam ser ";" a mais ou a
+    # menos (ex.: um ";" dentro da descrição)
+    if None in row.values():
+        raise InvoiceReadError(f"Linha {line}: a linha tem menos colunas que o cabeçalho (confira os ;)")
+    if None in row:
+        raise InvoiceReadError(f"Linha {line}: a linha tem mais colunas que o cabeçalho (confira os ;)")
+
+    def field(column: str, parser: Callable[[str], object] = parse_text):
+        return read_field(row, line, column, parser)
+
+    service_city, service_state = field("service_city", parse_city_state)
     return Invoice(
-        issuer_cnpj=row["issuer_cnpj"].strip(),
-        competence_date=parse_competence_date(row["competence_date"]),
-        ibs_cbs_info=parse_yes_no(row["ibs_cbs_info"]),
-        simples_regime=parse_simples_regime(row["simples_regime"]),
-        taker_document=row["taker_document"].strip(),
-        taker_name=row["taker_name"].strip(),
+        issuer_cnpj=field("issuer_cnpj"),
+        competence_date=field("competence_date", parse_competence_date),
+        ibs_cbs_info=field("ibs_cbs_info", parse_yes_no),
+        simples_regime=field("simples_regime", parse_simples_regime),
+        taker_document=field("taker_document"),
+        taker_name=field("taker_name"),
         service_city=service_city,
         service_state=service_state,
-        service_code=row["service_code"].strip(),
-        municipal_code=row["municipal_code"].strip(),
-        description=row["description"].strip(),
-        amount=parse_two_decimals(row["amount"], "amount"),
-        iss_withheld=parse_yes_no(row["iss_withheld"]),
-        simples_rate=parse_simples_rate(row["simples_rate"]),
+        service_code=field("service_code"),
+        municipal_code=field("municipal_code"),
+        description=field("description"),
+        amount=field("amount", parse_two_decimals),
+        iss_withheld=field("iss_withheld", parse_yes_no),
+        simples_rate=field("simples_rate", parse_simples_rate),
     )
+
+
+def is_blank(row: dict[str, str]) -> bool:
+    # Linhas só com separadores (";;;;"), comuns ao colar do Sheets/Excel
+    return all(not (value or "").strip() for key, value in row.items() if key is not None)
 
 
 def load_invoices(path: str) -> list[Invoice]:
     # utf-8-sig aceita o BOM que o Excel grava; ";" é o separador do Excel pt-BR
     with Path(path).open(newline="", encoding="utf-8-sig") as f:
-        return [parse_row(row) for row in csv.DictReader(f, delimiter=";")]
+        reader = csv.DictReader(f, delimiter=";")
+        # Cabeçalho incompleto costuma ser separador errado (ex.: "," no CSV exportado do Sheets)
+        missing = [column for column in COLUMNS if column not in (reader.fieldnames or [])]
+        if missing:
+            raise InvoiceReadError(f"Linha 1 (cabeçalho): faltam as colunas {', '.join(missing)} (confira se o separador é ;)")
+        invoices = []
+        for row in reader:
+            if is_blank(row):
+                continue
+            # line_num é a linha do arquivo onde o registro termina (conta descrições com quebra de linha)
+            invoices.append(parse_row(row, reader.line_num))
+        return invoices

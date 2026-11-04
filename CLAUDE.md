@@ -24,7 +24,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 
 ## Arquitetura
 
-- `invoices.py`: lê e valida o CSV (`;` como separador, `utf-8-sig` por causa do BOM do Excel, números em pt-BR `1.234,56`). Cada linha vira um `Invoice`. Os erros de formato aparecem **na leitura**, antes de abrir o navegador. Funções `parse_*` reutilizáveis: `parse_yes_no`, `parse_two_decimals`, `parse_city_state`.
+- `invoices.py`: lê e valida o CSV (`;` como separador, `utf-8-sig` por causa do BOM do Excel, números em pt-BR `1.234,56`). Cada linha vira um `Invoice`. Os erros de formato aparecem **na leitura**, antes de abrir o navegador, como `InvoiceReadError` com a linha e a coluna da célula. Cada `parse_*` só levanta `ValueError` com a explicação, e `read_field` acrescenta a posição. Os parsers aceitam as variações de formatação comuns ao colar do Google Sheets/Excel (`R$`, espaço não separável, `%`, linhas só com `;`).
 - `main.py`: todo o fluxo no navegador.
   - `open_context` passa o certificado via `client_certificates`. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
   - Para cada nota: `fill_people_step` → `fill_service_step` → `fill_values_step` → (`emit_step` + `download_danfse`).
