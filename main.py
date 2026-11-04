@@ -8,6 +8,8 @@ from typing import Callable
 from dotenv import load_dotenv
 from playwright.sync_api import Browser, Locator, Page, sync_playwright
 
+from certificates import Certificate, prepare_certificates
+from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from invoices import Invoice, load_invoices
 
 # Carrega as variáveis de ambiente do arquivo .env (certificado, senha, etc.)
@@ -28,18 +30,23 @@ DPS_PEOPLE_URL = os.environ[f"DPS_PEOPLE_URL_{ENV_SUFFIX}"]
 # Emissão é definitiva: só clica em emitir com EMIT_NFSE=true no .env
 EMIT_NFSE = os.environ.get("EMIT_NFSE", "false").strip().lower() == "true"
 DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
+# Registro das notas emitidas, um por ambiente, ao lado dos DANFSe
+EMISSION_LOG_PATH = DANFSE_DIR / f"registro-{ENVIRONMENT}.csv"
+# Mapa CNPJ do emissor -> .pfx e senha (fora do Git, em certificados/)
+CERTS_MAP_PATH = Path(os.environ.get("CERTS_MAP_PATH", "./certificados/certificados.json"))
 # Tempo máximo para a pessoa resolver o hCaptcha do download do DANFSe
 CAPTCHA_TIMEOUT_MS = 5 * 60 * 1000
 
 
-def open_context(browser: Browser, pfx_path: str, passphrase: str):
+def open_context(browser: Browser, certificate: Certificate):
     # Cria um contexto isolado com o certificado A1; o Playwright o apresenta
-    # no handshake TLS, então o seletor de certificados do Chrome não aparece
+    # no handshake TLS, então o seletor de certificados do Chrome não aparece.
+    # Só cabe um certificado por origem, por isso há um contexto por emissor
     return browser.new_context(
         client_certificates=[{
             "origin": CERT_ORIGIN,
-            "pfxPath": str(Path(pfx_path).resolve()),
-            "passphrase": passphrase,
+            "pfx": certificate.pfx,
+            "passphrase": certificate.passphrase,
         }],
         # ignore_https_errors=True,  # apenas se houver erro de cadeia ICP-Brasil
     )
@@ -218,26 +225,69 @@ def main():
     invoices = load_invoices(os.environ["INVOICES_PATH"])
     print(f"{len(invoices)} nota(s) carregada(s) de {os.environ['INVOICES_PATH']}")
 
+    # Pula as notas que já constam no registro deste ambiente (execução anterior
+    # interrompida ou planilha rodada de novo)
+    emission_log = EmissionLog(EMISSION_LOG_PATH)
+    pending, emitted = emission_log.split_pending(invoices)
+    for invoice, entry in emitted:
+        print(f"Pulando (registrada como {entry['status']!r} em {entry['emitted_at']}): "
+              f"{invoice.taker_name} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}")
+    if emitted:
+        print(f"{len(emitted)} nota(s) já registrada(s) em {EMISSION_LOG_PATH}; {len(pending)} a emitir")
+    if not pending:
+        print("Nada a emitir.")
+        return
+
+    # Agrupa as notas por emissor, na ordem em que cada CNPJ aparece na planilha
+    invoices_by_issuer: dict[str, list[Invoice]] = {}
+    for invoice in pending:
+        invoices_by_issuer.setdefault(invoice.issuer_cnpj, []).append(invoice)
+
+    # Confere todos os certificados antes de abrir o navegador: um CNPJ errado
+    # ou certificado vencido para a execução antes de qualquer emissão
+    certificates = prepare_certificates(CERTS_MAP_PATH, list(invoices_by_issuer))
+    for cnpj, issuer_invoices in invoices_by_issuer.items():
+        certificate = certificates[cnpj]
+        print(f"{certificate.holder} ({cnpj}): {len(issuer_invoices)} nota(s), certificado válido até {certificate.not_after:%d/%m/%Y}")
+
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
-        context = open_context(browser, os.environ["CERT_PATH"], os.environ["CERT_PASSPHRASE"])
-        page = context.new_page()
-        login(page)
 
-        for invoice in invoices:
-            fill_people_step(page, invoice)
-            fill_service_step(page, invoice)
-            fill_values_step(page, invoice)
-            if not EMIT_NFSE:
-                # Modo de conferência: para na revisão sem emitir; clique em
-                # "Resume" no Inspector para seguir para a próxima nota
-                print("EMIT_NFSE desligado: conferindo a revisão sem emitir")
-                page.pause()
-                continue
-            emit_step(page)
-            print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
+        for cnpj, issuer_invoices in invoices_by_issuer.items():
+            certificate = certificates[cnpj]
+            print(f"--- Emissor: {certificate.holder} ({cnpj})")
+            context = open_context(browser, certificate)
+            page = context.new_page()
+            login(page)
 
-        context.close()
+            for invoice in issuer_invoices:
+                fill_people_step(page, invoice)
+                fill_service_step(page, invoice)
+                fill_values_step(page, invoice)
+                if not EMIT_NFSE:
+                    # Modo de conferência: para na revisão sem emitir; clique em
+                    # "Resume" no Inspector para seguir para a próxima nota
+                    print("EMIT_NFSE desligado: conferindo a revisão sem emitir")
+                    page.pause()
+                    continue
+                try:
+                    emit_step(page)
+                except BaseException:
+                    # O clique em emitir pode ter funcionado mesmo sem a mensagem de
+                    # sucesso: registra como "a confirmar" para não emitir de novo
+                    emission_log.record(invoice, STATUS_UNCONFIRMED)
+                    print(f"Não foi possível confirmar a emissão da nota de {invoice.taker_name}. Ela foi registrada "
+                          f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
+                    raise
+                emission_log.record(invoice, STATUS_EMITTED)
+                try:
+                    print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
+                except BaseException:
+                    print(f"A nota de {invoice.taker_name} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
+                    raise
+
+            context.close()
+
         browser.close()
 
 

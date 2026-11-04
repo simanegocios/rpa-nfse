@@ -12,8 +12,8 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # Executar (Windows, venv local com Python 3.11)
 .venv\Scripts\python.exe main.py
 
-# Dependências (não há requirements.txt): playwright e python-dotenv
-.venv\Scripts\python.exe -m pip install playwright python-dotenv
+# Dependências: playwright, python-dotenv e cryptography
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m playwright install chromium
 
 # Gravar um fluxo novo no portal para mapear campos
@@ -25,8 +25,18 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 ## Arquitetura
 
 - `invoices.py`: lê e valida o CSV (`;` como separador, `utf-8-sig` por causa do BOM do Excel, números em pt-BR `1.234,56`). Cada linha vira um `Invoice`. Os erros de formato aparecem **na leitura**, antes de abrir o navegador, como `InvoiceReadError` com a linha e a coluna da célula. Cada `parse_*` só levanta `ValueError` com a explicação, e `read_field` acrescenta a posição. Os parsers aceitam as variações de formatação comuns ao colar do Google Sheets/Excel (`R$`, espaço não separável, `%`, linhas só com `;`).
+  O `issuer_cnpj` é normalizado por `parse_cnpj`, que aceita pontuação e o CNPJ alfanumérico (vigente desde 07/2026) e confere os dígitos verificadores.
+- `certificates.py`: mapa CNPJ → certificado e conferência na inicialização.
+  - `prepare_certificates` abre só os `.pfx` dos emissores da planilha, **antes de abrir o navegador**. Ele confere se o CNPJ de dentro do certificado bate com o mapa e se o certificado está na validade (com aviso a menos de 30 dias do vencimento). Todos os problemas aparecem juntos num `CertificateError`.
+  - O CNPJ é lido do SubjectAltName (otherName OID `2.16.76.1.3.3`, padrão ICP-Brasil), com o CN `RAZAO SOCIAL:CNPJ` como segunda fonte.
+  - A `cryptography` abre os `.pfx` legados (RC2/3DES) e os recriptografa em AES **só na memória**. O Playwright recebe bytes (`pfx`), não o caminho.
+- `emission_log.py`: registro das notas emitidas, para evitar duplicatas quando uma execução é interrompida ou a planilha roda de novo.
+  - Fica em `DANFSE_DIR/registro-<ambiente>.csv`, um arquivo por ambiente: o que saiu em homologação não bloqueia produção.
+  - Identidade da nota: emissor + competência + documento do tomador (sem pontuação) + código municipal + valor. A descrição fica de fora de propósito, para que corrigir o texto depois não emita a nota de novo. Notas iguais repetidas na planilha consomem uma linha do registro cada.
+  - Cada nota é gravada **logo após** o `emit_step`, antes do captcha. Se o `emit_step` falha, a nota é gravada como `a confirmar`, porque o clique pode ter emitido mesmo sem a mensagem de sucesso. As duas situações são puladas nas próximas execuções; para emitir de novo, apague a linha do registro.
+  - Com `EMIT_NFSE=false` as notas registradas também são puladas, mas nada é gravado.
 - `main.py`: todo o fluxo no navegador.
-  - `open_context` passa o certificado via `client_certificates`. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
+  - As notas são agrupadas por `issuer_cnpj` na ordem da primeira aparição. Cada emissor ganha um contexto novo (`open_context`) e um login próprio, porque o Playwright só aceita um certificado por origem em cada contexto. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
   - Para cada nota: `fill_people_step` → `fill_service_step` → `fill_values_step` → (`emit_step` + `download_danfse`).
   - Helpers por tipo de componente do portal:
     - `select_chosen` / `select_chosen_by_text` para Chosen.js: setam o `<select>` escondido via jQuery e disparam `change`.
@@ -36,7 +46,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 ### Configuração (`.env`, ver `.env.example`)
 
 - `AMBIENTE=homologacao|producao` escolhe o sufixo das variáveis (`CERT_ORIGIN_HOMOLOGACAO`, `DPS_PEOPLE_URL_PRODUCAO` etc.). Um valor inválido aborta o script.
-- `CERT_PATH` / `CERT_PASSPHRASE`: **um certificado por execução**. A coluna `issuer_cnpj` do CSV é lida, mas não seleciona o certificado. Todas as linhas do CSV precisam ser do mesmo emissor.
+- `CERTS_MAP_PATH` (padrão `./certificados/certificados.json`): o mapa `{"<cnpj>": {"pfx": "...", "passphrase": "..."}}`, com o `pfx` relativo à pasta do JSON. O formato está em `certificados/certificados.exemplo.json`, o único arquivo dessa pasta que vai para o Git.
 - `INVOICES_PATH`: o CSV de entrada (em `solicitacoes/`; só `*.exemplo.csv` vai para o Git).
 - `EMIT_NFSE`:
   - `false` (padrão), modo de conferência: preenche tudo, para na tela de revisão e chama `page.pause()`. Clique em "Resume" no Inspector para seguir para a próxima nota.
@@ -61,24 +71,18 @@ Para suportar um caso novo, o usuário grava o preenchimento com o Playwright In
 
 ## Certificados A1
 
-Muitos `.pfx` brasileiros usam criptografia legada que o OpenSSL 3/Playwright recusa ("Unsupported TLS certificate"). Nesse caso, gere uma cópia em AES com a mesma senha e aponte `CERT_PATH` para ela (ex.: `Lika-Odonto-aes.pfx`):
+Muitos `.pfx` brasileiros usam criptografia legada que o OpenSSL 3/Playwright recusa ("Unsupported TLS certificate"). **Não é mais preciso converter**: `certificates.py` recriptografa em AES na memória, e o mapa pode apontar direto para o `.pfx` original. As cópias `-aes` antigas continuam funcionando.
 
-```sh
-openssl pkcs12 -legacy -in X.pfx -nodes -out tmp.pem
-openssl pkcs12 -export -in tmp.pem -out X-aes.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
-# apague o tmp.pem em seguida (contém a chave privada)
-```
-
-O `openssl` não está no PATH do PowerShell. Ele vem com o Git para Windows em `C:\Program Files\Git\ucrt64\bin\openssl.exe` (OpenSSL 3.5) e só está no PATH dentro do Git Bash, que é o shell da ferramenta Bash do Claude Code. No PowerShell, chame-o pelo caminho completo:
+Para conferir um certificado na mão, use o `openssl`. Ele não está no PATH do PowerShell: vem com o Git para Windows em `C:\Program Files\Git\ucrt64\bin\openssl.exe` (OpenSSL 3.5) e só está no PATH dentro do Git Bash, que é o shell da ferramenta Bash do Claude Code.
 
 ```powershell
 $openssl = "C:\Program Files\Git\ucrt64\bin\openssl.exe"
-& $openssl pkcs12 -legacy -in X.pfx -nodes -out tmp.pem
-& $openssl pkcs12 -export -in tmp.pem -out X-aes.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
-Remove-Item tmp.pem
+& $openssl pkcs12 -legacy -in X.pfx -nokeys -passin pass:SENHA | & $openssl x509 -noout -subject -enddate
 ```
 
-`certificados/`, `.env`, `solicitacoes/*` (exceto exemplos) e `notas-emitidas/` estão no `.gitignore` e nunca devem ser commitados.
+Os arquivos em `certificados/` seguem o padrão `<CNPJ>-<Razao-Social>.pfx`.
+
+`certificados/` (exceto `certificados.exemplo.json`), `.env`, `solicitacoes/*` (exceto exemplos) e `notas-emitidas/` estão no `.gitignore` e nunca devem ser commitados.
 
 ## Convenções
 

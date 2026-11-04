@@ -1,6 +1,7 @@
 .venv/
 .env
-/certificados/
+/certificados/*
+!/certificados/certificados.exemplo.json
 /solicitacoes/*
 !/solicitacoes/*.exemplo.csv
 __pycache__

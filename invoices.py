@@ -1,4 +1,5 @@
 import csv
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -108,6 +109,26 @@ def parse_city_state(value: str) -> tuple[str, str]:
     return city, state
 
 
+def cnpj_check_digit(base: str) -> str:
+    # Módulo 11 da Receita; no CNPJ alfanumérico cada caractere vale o código ASCII - 48
+    # (dígitos continuam valendo 0-9, letras A-Z valem 17-42)
+    weights = [(index % 8) + 2 for index in range(len(base))][::-1]
+    remainder = sum((ord(char) - 48) * weight for char, weight in zip(base, weights)) % 11
+    return "0" if remainder < 2 else str(11 - remainder)
+
+
+def parse_cnpj(value: str) -> str:
+    # Aceita com ou sem pontuação ("24.796.022/0001-78") e o CNPJ alfanumérico
+    # (vigente desde 07/2026); devolve só os 14 caracteres em maiúsculas
+    cnpj = re.sub(r"[\s./-]", "", value).upper()
+    if not re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", cnpj):
+        raise ValueError(f"CNPJ inválido: {value!r} (use 14 caracteres, com ou sem pontuação)")
+    first = cnpj_check_digit(cnpj[:12])
+    if cnpj[12:] != first + cnpj_check_digit(cnpj[:12] + first):
+        raise ValueError(f"CNPJ inválido: {value!r} (dígito verificador não confere)")
+    return cnpj
+
+
 def parse_text(value: str) -> str:
     return value.strip()
 
@@ -134,7 +155,7 @@ def parse_row(row: dict[str, str], line: int) -> Invoice:
 
     service_city, service_state = field("service_city", parse_city_state)
     return Invoice(
-        issuer_cnpj=field("issuer_cnpj"),
+        issuer_cnpj=field("issuer_cnpj", parse_cnpj),
         competence_date=field("competence_date", parse_competence_date),
         ibs_cbs_info=field("ibs_cbs_info", parse_yes_no),
         simples_regime=field("simples_regime", parse_simples_regime),
