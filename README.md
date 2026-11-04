@@ -35,6 +35,20 @@ Use sempre o Python do `.venv`. Um `python main.py` sem o venv ativado usa o Pyt
 
 A pasta `certificados/` (exceto o exemplo), o `.env`, as planilhas reais e `notas-emitidas/` ficam fora do Git. Quem clona o repositório precisa criar esses arquivos.
 
+Para testar numa máquina nova, rode primeiro em **homologação com `EMIT_NFSE=false`**. Isso valida o Playwright, os certificados e a planilha sem emitir nada.
+
+#### Cuidados ao preparar uma máquina nova (inclusive Windows 10)
+
+O RPA funciona no Windows 10 e no 11, mas o Windows precisa ser **64 bits**, porque o Playwright não roda em 32 bits. Para conferir, use Configurações → Sistema → Sobre → "Tipo de sistema". O Windows 10 não recebe mais suporte da Microsoft desde outubro de 2025, e versões futuras do Playwright podem deixar de suportá-lo. Por isso as versões estão fixadas no `requirements.txt`.
+
+- **Python:** no instalador, marque "Add python.exe to PATH". Se esquecer, crie o venv com `py -3.11 -m venv .venv`.
+- **Política de execução do PowerShell:** numa máquina nova ela costuma vir como `Restricted`, e isso bloqueia o `.venv\Scripts\Activate.ps1`. Use `.venv\Scripts\python.exe main.py` direto, que não precisa de ativação, ou libere a ativação com `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- **Download do Chromium:** o `playwright install chromium` baixa o navegador da internet. Em rede corporativa, proxy ou antivírus podem bloquear o download. Se travar, configure a variável `HTTPS_PROXY` ou peça a liberação do acesso.
+- **Certificados:** não precisam ser instalados no Windows. Basta copiar os `.pfx` e o `certificados.json` para `certificados/`. Leve esses arquivos por um meio seguro, porque o JSON tem as senhas.
+- **Git para Windows:** só é necessário para clonar o repositório. O openssl que vem com ele não é mais usado pelo RPA.
+- **Planilhas do Excel:** salve como **"CSV UTF-8 (delimitado por vírgulas)"**. O formato "CSV (separado por vírgulas)" grava em ANSI, e a leitura falha nas palavras com acento, como "Não". Com o Excel em português, o separador continua sendo `;`.
+- **Sessão aberta na área de trabalho:** o navegador abre visível e o captcha do DANFSe precisa de uma pessoa. Por isso o RPA tem que rodar com alguém logado no computador, e não como tarefa agendada em segundo plano.
+
 ### Registro das notas emitidas
 
 Cada nota emitida é gravada em `notas-emitidas/registro-producao.csv` (ou `registro-homologacao.csv`) logo depois da emissão. Ao rodar uma planilha de novo, as notas que já estão no registro são puladas, então uma execução interrompida pode ser retomada com a mesma planilha sem gerar duplicatas.
