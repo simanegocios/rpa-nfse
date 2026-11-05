@@ -37,6 +37,13 @@ A pasta `certificados/` (exceto o exemplo), o `.env`, as planilhas reais e `nota
 
 Para testar numa máquina nova, rode primeiro em **homologação com `EMIT_NFSE=false`**. Isso valida o Playwright, os certificados e a planilha sem emitir nada.
 
+Para gravar um fluxo novo no portal, rode o script auxiliar. Ele pede o certificado (ou recebe o CNPJ como argumento), faz o login no ambiente do `AMBIENTE` e abre o Playwright Inspector:
+```powershell
+.venv\Scripts\python.exe record_session.py
+```
+
+Clique em "Record" no Inspector para gravar e em "Resume" para encerrar. O `EMIT_NFSE` não protege esse modo: o que você fizer na janela vale de verdade, então prefira a homologação.
+
 #### Cuidados ao preparar uma máquina nova (inclusive Windows 10)
 
 O RPA funciona no Windows 10 e no 11, mas o Windows precisa ser **64 bits**, porque o Playwright não roda em 32 bits. Para conferir, use Configurações → Sistema → Sobre → "Tipo de sistema". O Windows 10 não recebe mais suporte da Microsoft desde outubro de 2025, e versões futuras do Playwright podem deixar de suportá-lo. Por isso as versões estão fixadas no `requirements.txt`.

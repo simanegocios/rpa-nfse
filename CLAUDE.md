@@ -16,7 +16,11 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m playwright install chromium
 
-# Gravar um fluxo novo no portal para mapear campos
+# Gravar um fluxo novo no portal para mapear campos: loga com o certificado
+# escolhido (menu ou CNPJ no argumento) e abre o Inspector com page.pause()
+.venv\Scripts\python.exe record_session.py [cnpj]
+
+# Gravar em uma página que não exige login
 .venv\Scripts\python.exe -m playwright codegen <url>
 ```
 
