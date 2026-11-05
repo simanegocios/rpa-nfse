@@ -23,7 +23,7 @@ STATES = {
 # Colunas obrigatórias no cabeçalho da planilha, na ordem da tela do portal
 COLUMNS = (
     "cnpj_emissor", "data_competencia", "info_ibs_cbs", "regime_simples", "documento_tomador",
-    "nome_tomador", "municipio_prestacao", "codigo_tributacao_nacional", "codigo_complementar_municipal", "descricao",
+    "nome_tomador", "municipio_prestacao", "codigo_tributacao_nacional", "codigo_complementar_municipal", "descricao_do_servico",
     "valor", "iss_retido", "aliquota_simples",
 )
 
@@ -62,6 +62,14 @@ class Invoice:
     simples_rate: Decimal  # alíquota do Simples Nacional em %, ex.: 8,79
 
 
+# O Excel não converte o que já está na célula ao mudar o formato para Texto: o valor
+# continua número até ser digitado de novo, e a célula parece certa para quem olha
+TEXT_FORMAT_HINT = (
+    "formatar como Texto não converte o que já foi digitado. Depois de formatar, entre em cada célula "
+    "com F2 e Enter, ou selecione a coluna e use Dados > Texto para Colunas > Avançar > Avançar > Texto > Concluir"
+)
+
+
 def is_number(value: object) -> bool:
     return isinstance(value, (int, float))
 
@@ -72,7 +80,7 @@ def parse_text(value: object) -> str:
     if isinstance(value, date):
         raise ValueError(f"o Excel converteu o conteúdo em data ({value:%d/%m/%Y}): formate a coluna como Texto e digite de novo")
     if not isinstance(value, str):
-        raise ValueError(f"esperava um texto, mas a célula tem o número {value}: formate a coluna como Texto e digite de novo")
+        raise ValueError(f"esperava um texto, mas a célula guarda o número {value}: {TEXT_FORMAT_HINT}")
     return value.strip()
 
 
@@ -182,7 +190,9 @@ def document_text(value: object) -> str:
     # zeros: 11 dígitos podem ser um CPF ou um CNPJ cortado, e errar emitiria uma
     # nota definitiva para outro tomador
     if is_number(value):
-        raise ValueError(f"o documento chegou como número ({value}) e pode ter perdido zeros à esquerda: formate a coluna como Texto e digite de novo")
+        raise ValueError(
+            f"a célula guarda o número {value}, e um documento em número pode ter perdido zeros à esquerda: {TEXT_FORMAT_HINT}. "
+            f"Confira se o documento ficou completo")
     return re.sub(r"[\s./-]", "", parse_text(value)).upper()
 
 
@@ -274,7 +284,7 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         service_state=service_state,
         service_code=field("codigo_tributacao_nacional"),
         municipal_code=field("codigo_complementar_municipal"),
-        description=field("descricao"),
+        description=field("descricao_do_servico"),
         amount=field("valor", parse_two_decimals),
         iss_withheld=field("iss_retido", parse_yes_no),
         simples_rate=field("aliquota_simples", lambda value: parse_simples_rate(value, is_percent_format(rate_cell))),

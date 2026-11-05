@@ -47,7 +47,9 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - O CNPJ é lido do SubjectAltName (otherName OID `2.16.76.1.3.3`, padrão ICP-Brasil), com o CN `RAZAO SOCIAL:CNPJ` como segunda fonte.
   - A `cryptography` abre os `.pfx` legados (RC2/3DES) e os recriptografa em AES **só na memória**. O Playwright recebe bytes (`pfx`), não o caminho.
 - `emission_log.py`: registro das notas emitidas, para evitar duplicatas quando uma execução é interrompida ou a planilha roda de novo.
-  - Fica em `DANFSE_DIR/registro-<ambiente>.csv`, um arquivo por ambiente: o que saiu em homologação não bloqueia produção.
+  - Fica em `DANFSE_DIR/registro-de-nfse-emitidas-<ambiente>.xlsx` (aba `Registro`), um arquivo por ambiente: o que saiu em homologação não bloqueia produção.
+  - Um `registro-<ambiente>.csv` antigo é convertido na primeira execução e renomeado para `.csv.migrado`. Se o `.csv` e o `.xlsx` existirem juntos, o script para, porque ignorar o `.csv` emitiria as notas dele de novo.
+  - O `.xlsx` é reescrito a cada nota, em arquivo temporário seguido de troca atômica. O Excel trava o arquivo aberto: `ensure_writable` confere antes de abrir o navegador, e `record` espera a pessoa fechar o arquivo, porque a nota já saiu e não pode ficar sem registro.
   - Identidade da nota: emissor + competência + documento do tomador (sem pontuação) + código municipal + valor. A descrição fica de fora de propósito, para que corrigir o texto depois não emita a nota de novo. Notas iguais repetidas na planilha consomem uma linha do registro cada.
   - Cada nota é gravada **logo após** o `emit_step`, antes do captcha. Se o `emit_step` falha, a nota é gravada como `a confirmar`, porque o clique pode ter emitido mesmo sem a mensagem de sucesso. As duas situações são puladas nas próximas execuções; para emitir de novo, apague a linha do registro.
   - Com `EMIT_NFSE=false` as notas registradas também são puladas, mas nada é gravado.
@@ -66,7 +68,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 
 - `AMBIENTE=homologacao|producao` escolhe o sufixo das variáveis (`CERT_ORIGIN_HOMOLOGACAO`, `DPS_PEOPLE_URL_PRODUCAO` etc.). Um valor inválido aborta o script.
 - `CERTS_MAP_PATH` (padrão `./certificados/certificados.json`): o mapa `{"<cnpj>": {"pfx": "...", "passphrase": "..."}}`, com o `pfx` relativo à pasta do JSON. O formato está em `certificados/certificados.exemplo.json`, o único arquivo dessa pasta que vai para o Git.
-- `INVOICES_PATH`: a planilha `.xlsx` de entrada (em `solicitacoes/`; só `*.exemplo.xlsx` vai para o Git). Outra extensão aborta na leitura. O registro de notas continua em `.csv`.
+- `INVOICES_PATH`: a planilha `.xlsx` de entrada (em `solicitacoes/`; só `*.exemplo.xlsx` vai para o Git). Outra extensão aborta na leitura.
 - `EMIT_NFSE`:
   - `false` (padrão), modo de conferência: preenche tudo, para na tela de revisão e chama `page.pause()`. Clique em "Resume" no Inspector para seguir para a próxima nota.
   - `true`: **emite de verdade** (definitivo) e baixa o DANFSe em `DANFSE_DIR` (`notas-emitidas/`).

@@ -32,7 +32,9 @@ DPS_PEOPLE_URL = os.environ[f"DPS_PEOPLE_URL_{ENV_SUFFIX}"]
 EMIT_NFSE = os.environ.get("EMIT_NFSE", "false").strip().lower() == "true"
 DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
 # Registro das notas emitidas, um por ambiente, ao lado dos DANFSe
-EMISSION_LOG_PATH = DANFSE_DIR / f"registro-{ENVIRONMENT}.csv"
+EMISSION_LOG_PATH = DANFSE_DIR / f"registro-de-nfse-emitidas-{ENVIRONMENT}.xlsx"
+# Registro no formato antigo: convertido para o .xlsx na primeira execução
+LEGACY_EMISSION_LOG_PATH = DANFSE_DIR / f"registro-{ENVIRONMENT}.csv"
 # Mapa CNPJ do emissor -> .pfx e senha (fora do Git, em certificados/)
 CERTS_MAP_PATH = Path(os.environ.get("CERTS_MAP_PATH", "./certificados/certificados.json"))
 # Tempo máximo para a pessoa resolver o hCaptcha do download do DANFSe
@@ -234,7 +236,7 @@ def main():
 
     # Pula as notas que já constam no registro deste ambiente (execução anterior
     # interrompida ou planilha rodada de novo)
-    emission_log = EmissionLog(EMISSION_LOG_PATH)
+    emission_log = EmissionLog(EMISSION_LOG_PATH, LEGACY_EMISSION_LOG_PATH)
     pending, emitted = emission_log.split_pending(invoices)
     for invoice, entry in emitted:
         print(f"Pulando (registrada como {entry['status']!r} em {entry['emitted_at']}): "
@@ -244,6 +246,8 @@ def main():
     if not pending:
         print("Nada a emitir.")
         return
+    if EMIT_NFSE:
+        emission_log.ensure_writable()
 
     # Agrupa as notas por emissor, na ordem em que cada CNPJ aparece na planilha
     invoices_by_issuer: dict[str, list[Invoice]] = {}

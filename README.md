@@ -67,7 +67,7 @@ O RPA só lê `.xlsx`, na aba `Notas`. Faça uma cópia de `solicitacoes/nfse-a-
 Antes de abrir o navegador, o script confere a planilha inteira e para no primeiro erro, informando a linha e a coluna.
 
 - **Ao colar dados:** use "Colar especial → Valores". Colar normal apaga os formatos e as listas do modelo.
-- **CNPJ e CPF:** precisam estar como texto, com os zeros à esquerda. Documento em célula numérica é recusado, porque pode ter perdido os zeros.
+- **CNPJ e CPF:** precisam estar como texto, com os zeros à esquerda. Documento em célula numérica é recusado, porque pode ter perdido os zeros. Mudar o formato para Texto não converte o que já foi digitado: depois de formatar, entre em cada célula com F2 e Enter, ou selecione a coluna e use **Dados > Texto para Colunas > Avançar > Avançar > Texto > Concluir**. Confira se o documento ficou completo.
 - **Códigos de serviço:** também como texto. Em célula Geral, o Excel pode transformar `04.12.01` em data, e o script recusa.
 - **Valores:** até 2 casas decimais. Um valor calculado como `1234,565` é recusado, mesmo que o Excel mostre `1.234,57`.
 - **Alíquota:** use `8,39` ou uma célula com formato de percentual mostrando `8,39%`. Abaixo de 1% é recusada, porque costuma ser erro de formatação.
@@ -78,11 +78,13 @@ Antes de abrir o navegador, o script confere a planilha inteira e para no primei
 
 ### Registro das notas emitidas
 
-Cada nota emitida é gravada em `notas-emitidas/registro-producao.csv` (ou `registro-homologacao.csv`) logo depois da emissão. Ao rodar uma planilha de novo, as notas que já estão no registro são puladas, então uma execução interrompida pode ser retomada com a mesma planilha sem gerar duplicatas.
+Cada nota emitida é gravada em `notas-emitidas/registro-de-nfse-emitidas-producao.xlsx` (ou `registro-de-nfse-emitidas-homologacao.xlsx`) logo depois da emissão. Ao rodar uma planilha de novo, as notas que já estão no registro são puladas, então uma execução interrompida pode ser retomada com a mesma planilha sem gerar duplicatas.
 
 - A nota é reconhecida por emissor, competência, tomador, código municipal e valor. Corrigir a descrição não faz a nota ser emitida de novo.
-- Uma nota com status `a confirmar` teve o clique em emitir, mas o portal não confirmou o sucesso. Confira no portal: se ela não foi emitida, apague a linha do registro e rode de novo.
+- Uma nota com situação `a confirmar` teve o clique em emitir, mas o portal não confirmou o sucesso. Confira no portal: se ela não foi emitida, apague a linha do registro e rode de novo.
 - Para emitir de propósito uma nota que já está no registro, apague a linha correspondente.
+- Feche o registro no Excel antes de rodar. Se ele for aberto durante a execução, o script espera o arquivo ser fechado para gravar a nota.
+- Um `registro-producao.csv` ou `registro-homologacao.csv` antigo é convertido sozinho na primeira execução, e o original fica como `.csv.migrado`.
 
 ### Cadastrando Certificados
 
