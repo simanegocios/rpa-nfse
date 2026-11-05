@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 from playwright.sync_api import Browser, Locator, Page, sync_playwright
 
 from certificates import Certificate, prepare_certificates
+from danfse import rename_danfse
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from invoices import Invoice, load_invoices
 
@@ -135,7 +136,7 @@ def answer_ibs_cbs(page: Page, invoice: Invoice):
     # Pergunta "Preencher as informações IBS/CBS?"
     if invoice.ibs_cbs_info:
         # Os campos extras de IBS/CBS ainda não foram mapeados
-        raise NotImplementedError("ibs_cbs_info = Sim ainda não é suportado")
+        raise NotImplementedError("info_ibs_cbs = Sim ainda não é suportado")
     page.locator("#pnlInfoIBSCBS").get_by_text("Não", exact=True).click()
 
 
@@ -181,7 +182,7 @@ def fill_values_step(page: Page, invoice: Invoice):
     # Chech box - Há retenção do ISSQN pelo Tomador ou pelo Intermediário? (N/S)
     if invoice.iss_withheld:
         # Com retenção, o portal pede quem retém; esses campos ainda não foram mapeados
-        raise NotImplementedError("iss_withheld = Sim ainda não é suportado")
+        raise NotImplementedError("iss_retido = Sim ainda não é suportado")
     check_radio(page, "ISSQN.HaRetencao", "0")
     # Seção - Outros tributos
     # Situação Tributária do PIS/COFINS: "00 - Nenhum"
@@ -217,7 +218,13 @@ def download_danfse(page: Page, dest_dir: Path) -> Path:
     dest_dir.mkdir(parents=True, exist_ok=True)
     path = dest_dir / download.suggested_filename
     download.save_as(path)
-    return path
+    # O PDF já está salvo: uma falha ao renomear não pode interromper as próximas
+    # notas, e o arquivo continua com o nome da chave de acesso
+    try:
+        return rename_danfse(path)
+    except (ValueError, OSError) as error:
+        print(f"AVISO: DANFSe mantido como {path.name}, não foi possível renomear: {error}")
+        return path
 
 
 def main():

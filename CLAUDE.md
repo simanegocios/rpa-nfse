@@ -12,11 +12,18 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # Executar (Windows, venv local com Python 3.11)
 .venv\Scripts\python.exe main.py
 
-# Dependências: playwright, python-dotenv e cryptography
+# Dependências: playwright, python-dotenv, cryptography e pypdf
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m playwright install chromium
 
-# Gravar um fluxo novo no portal para mapear campos
+# Renomear os DANFSe já baixados em DANFSE_DIR
+.venv\Scripts\python.exe rename_danfse.py
+
+# Gravar um fluxo novo no portal para mapear campos: loga com o certificado
+# escolhido (menu ou CNPJ no argumento) e abre o Inspector com page.pause()
+.venv\Scripts\python.exe record_session.py [cnpj]
+
+# Gravar em uma página que não exige login
 .venv\Scripts\python.exe -m playwright codegen <url>
 ```
 
@@ -25,7 +32,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 ## Arquitetura
 
 - `invoices.py`: lê e valida o CSV (`;` como separador, `utf-8-sig` por causa do BOM do Excel, números em pt-BR `1.234,56`). Cada linha vira um `Invoice`. Os erros de formato aparecem **na leitura**, antes de abrir o navegador, como `InvoiceReadError` com a linha e a coluna da célula. Cada `parse_*` só levanta `ValueError` com a explicação, e `read_field` acrescenta a posição. Os parsers aceitam as variações de formatação comuns ao colar do Google Sheets/Excel (`R$`, espaço não separável, `%`, linhas só com `;`).
-  O `issuer_cnpj` é normalizado por `parse_cnpj`, que aceita pontuação e o CNPJ alfanumérico (vigente desde 07/2026) e confere os dígitos verificadores.
+  As colunas da planilha ficam em português (`COLUMNS`), e `parse_row` as traduz para os atributos em inglês do `Invoice`. O `cnpj_emissor` é normalizado por `parse_cnpj`, que aceita pontuação e o CNPJ alfanumérico (vigente desde 07/2026) e confere os dígitos verificadores.
 - `certificates.py`: mapa CNPJ → certificado e conferência na inicialização.
   - `prepare_certificates` abre só os `.pfx` dos emissores da planilha, **antes de abrir o navegador**. Ele confere se o CNPJ de dentro do certificado bate com o mapa e se o certificado está na validade (com aviso a menos de 30 dias do vencimento). Todos os problemas aparecem juntos num `CertificateError`.
   - O CNPJ é lido do SubjectAltName (otherName OID `2.16.76.1.3.3`, padrão ICP-Brasil), com o CN `RAZAO SOCIAL:CNPJ` como segunda fonte.
@@ -35,6 +42,9 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - Identidade da nota: emissor + competência + documento do tomador (sem pontuação) + código municipal + valor. A descrição fica de fora de propósito, para que corrigir o texto depois não emita a nota de novo. Notas iguais repetidas na planilha consomem uma linha do registro cada.
   - Cada nota é gravada **logo após** o `emit_step`, antes do captcha. Se o `emit_step` falha, a nota é gravada como `a confirmar`, porque o clique pode ter emitido mesmo sem a mensagem de sucesso. As duas situações são puladas nas próximas execuções; para emitir de novo, apague a linha do registro.
   - Com `EMIT_NFSE=false` as notas registradas também são puladas, mas nada é gravado.
+- `danfse.py`: lê o texto do PDF com a `pypdf` e renomeia o DANFSe para `NFSe <número> - <prestador> x <tomador>.pdf`.
+  - `download_danfse` renomeia logo depois de salvar. Se a leitura falhar ou o nome já existir, o PDF fica com o nome da chave de acesso e o script só avisa. Nunca sobrescreve.
+  - `rename_danfse.py` aplica o mesmo a todos os PDFs de `DANFSE_DIR`, para os baixados antes.
 - `main.py`: todo o fluxo no navegador.
   - As notas são agrupadas por `issuer_cnpj` na ordem da primeira aparição. Cada emissor ganha um contexto novo (`open_context`) e um login próprio, porque o Playwright só aceita um certificado por origem em cada contexto. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
   - Para cada nota: `fill_people_step` → `fill_service_step` → `fill_values_step` → (`emit_step` + `download_danfse`).
@@ -58,13 +68,13 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 - **O download do DANFSe exige hCaptcha resolvido por uma pessoa.** O script espera até 5 min (`CAPTCHA_TIMEOUT_MS`). Os cliques no captcha nunca devem ser automatizados. O PDF precisa de `download.save_as()`, porque a pasta temporária do Playwright é apagada quando o navegador fecha.
 - **Os campos numéricos têm máscara de 2 casas.** Com mais casas os dígitos se deslocam (`0,879` vira `8,79`), por isso `parse_two_decimals` recusa esses valores.
 - **A busca de município não aceita "/".** Digita-se só a cidade, e o resultado é comparado com `Cidade/UF` normalizado (sem acento nem caixa, hífen e apóstrofo tratados como espaço).
-- O nome do tomador é somente leitura: o portal o preenche após a busca do CPF/CNPJ (`taker_name` do CSV não é digitado).
+- O nome do tomador é somente leitura: o portal o preenche após a busca do CPF/CNPJ (`nome_tomador` do CSV não é digitado).
 - O código complementar municipal só carrega depois do código de tributação nacional.
 
 ### Ainda não suportado (o script levanta `NotImplementedError` de propósito)
 
-- `ibs_cbs_info = Sim`: o portal abre campos extras não mapeados.
-- `iss_withheld = Sim`: o portal pede quem retém, e esses campos não estão mapeados.
+- `info_ibs_cbs = Sim`: o portal abre campos extras não mapeados.
+- `iss_retido = Sim`: o portal pede quem retém, e esses campos não estão mapeados.
 - Imunidade/exportação está fixa em "Não", e PIS/COFINS em "00 - Nenhum" / "Não retidos".
 
 Para suportar um caso novo, o usuário grava o preenchimento com o Playwright Inspector/codegen e cola a gravação. A tarefa é traduzir para os helpers existentes, descartando cliques que só conferem texto na tela e qualquer interação com o hCaptcha.

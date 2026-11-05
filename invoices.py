@@ -9,7 +9,7 @@ from typing import Callable
 # Códigos aceitos no campo "Regime de apuração dos tributos no Simples Nacional"
 SIMPLES_REGIMES = {"1", "2", "3"}
 
-# UFs aceitas na coluna service_city (formato Cidade/UF)
+# UFs aceitas na coluna municipio_prestacao (formato Cidade/UF)
 STATES = {
     "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
     "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
@@ -17,9 +17,9 @@ STATES = {
 
 # Colunas obrigatórias no cabeçalho da planilha, na ordem da tela do portal
 COLUMNS = (
-    "issuer_cnpj", "competence_date", "ibs_cbs_info", "simples_regime", "taker_document",
-    "taker_name", "service_city", "service_code", "municipal_code", "description",
-    "amount", "iss_withheld", "simples_rate",
+    "cnpj_emissor", "data_competencia", "info_ibs_cbs", "regime_simples", "documento_tomador",
+    "nome_tomador", "municipio_prestacao", "codigo_tributacao_nacional", "codigo_complementar_municipal", "descricao",
+    "valor", "iss_retido", "aliquota_simples",
 )
 
 
@@ -153,22 +153,22 @@ def parse_row(row: dict[str, str], line: int) -> Invoice:
     def field(column: str, parser: Callable[[str], object] = parse_text):
         return read_field(row, line, column, parser)
 
-    service_city, service_state = field("service_city", parse_city_state)
+    service_city, service_state = field("municipio_prestacao", parse_city_state)
     return Invoice(
-        issuer_cnpj=field("issuer_cnpj", parse_cnpj),
-        competence_date=field("competence_date", parse_competence_date),
-        ibs_cbs_info=field("ibs_cbs_info", parse_yes_no),
-        simples_regime=field("simples_regime", parse_simples_regime),
-        taker_document=field("taker_document"),
-        taker_name=field("taker_name"),
+        issuer_cnpj=field("cnpj_emissor", parse_cnpj),
+        competence_date=field("data_competencia", parse_competence_date),
+        ibs_cbs_info=field("info_ibs_cbs", parse_yes_no),
+        simples_regime=field("regime_simples", parse_simples_regime),
+        taker_document=field("documento_tomador"),
+        taker_name=field("nome_tomador"),
         service_city=service_city,
         service_state=service_state,
-        service_code=field("service_code"),
-        municipal_code=field("municipal_code"),
-        description=field("description"),
-        amount=field("amount", parse_two_decimals),
-        iss_withheld=field("iss_withheld", parse_yes_no),
-        simples_rate=field("simples_rate", parse_simples_rate),
+        service_code=field("codigo_tributacao_nacional"),
+        municipal_code=field("codigo_complementar_municipal"),
+        description=field("descricao"),
+        amount=field("valor", parse_two_decimals),
+        iss_withheld=field("iss_retido", parse_yes_no),
+        simples_rate=field("aliquota_simples", parse_simples_rate),
     )
 
 
