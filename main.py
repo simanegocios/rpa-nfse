@@ -135,7 +135,7 @@ def answer_ibs_cbs(page: Page, invoice: Invoice):
     # Pergunta "Preencher as informações IBS/CBS?"
     if invoice.ibs_cbs_info:
         # Os campos extras de IBS/CBS ainda não foram mapeados
-        raise NotImplementedError("ibs_cbs_info = Sim ainda não é suportado")
+        raise NotImplementedError("info_ibs_cbs = Sim ainda não é suportado")
     page.locator("#pnlInfoIBSCBS").get_by_text("Não", exact=True).click()
 
 
@@ -181,7 +181,7 @@ def fill_values_step(page: Page, invoice: Invoice):
     # Chech box - Há retenção do ISSQN pelo Tomador ou pelo Intermediário? (N/S)
     if invoice.iss_withheld:
         # Com retenção, o portal pede quem retém; esses campos ainda não foram mapeados
-        raise NotImplementedError("iss_withheld = Sim ainda não é suportado")
+        raise NotImplementedError("iss_retido = Sim ainda não é suportado")
     check_radio(page, "ISSQN.HaRetencao", "0")
     # Seção - Outros tributos
     # Situação Tributária do PIS/COFINS: "00 - Nenhum"

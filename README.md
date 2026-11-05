@@ -66,7 +66,7 @@ Cada nota emitida é gravada em `notas-emitidas/registro-producao.csv` (ou `regi
 
 ### Cadastrando Certificados
 
-O script escolhe o certificado de cada nota pelo `issuer_cnpj` da planilha, usando o mapa `certificados/certificados.json`, que fica fora do Git. Para cadastrar uma empresa:
+O script escolhe o certificado de cada nota pela coluna `cnpj_emissor` da planilha, usando o mapa `certificados/certificados.json`, que fica fora do Git. Para cadastrar uma empresa:
 
 1. Coloque o `.pfx` em `certificados/`, com o nome no padrão `<CNPJ>-<Razao-Social>.pfx`.
 2. Adicione uma entrada no `certificados.json` (veja o formato em `certificados/certificados.exemplo.json`):
