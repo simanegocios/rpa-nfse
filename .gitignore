@@ -1,7 +1,9 @@
 .venv/
 .env
-/certificados/
-/dados/*
-!/dados/*.exemplo.csv
+/certificados/*
+!/certificados/certificados.exemplo.json
+/solicitacoes/*
+!/solicitacoes/*.exemplo.csv
 __pycache__
 
+/notas-emitidas/

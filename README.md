@@ -1,25 +1,95 @@
+# RPA de emissão de NFS-e
 
+### Setup
 
+Requisitos: Windows, [Python 3.11](https://www.python.org/downloads/) e [Git para Windows](https://git-scm.com/download/win).
 
+1. Clone o repositório e crie o ambiente virtual (`.venv`):
+```powershell
+git clone <url-do-repositorio> rpa-nfse
+cd rpa-nfse
+python -m venv .venv
+```
 
+2. Instale as dependências do `requirements.txt` e o navegador do Playwright:
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m playwright install chromium
+```
 
+3. Crie o `.env` a partir do exemplo e ajuste `AMBIENTE` (`homologacao` ou `producao`) e `INVOICES_PATH`. Deixe `EMIT_NFSE=false` até conferir as primeiras notas:
+```powershell
+Copy-Item .env.example .env
+```
 
+4. Cadastre os certificados: coloque os `.pfx` em `certificados/` e crie o `certificados/certificados.json` a partir de `certificados/certificados.exemplo.json`, com o CNPJ, o arquivo e a senha de cada empresa. Veja [Cadastrando Certificados](#cadastrando-certificados).
 
+5. Coloque a planilha de notas em `solicitacoes/`, em CSV separado por `;`, com as colunas de `solicitacoes/nfse-a-emitir.exemplo.csv`.
 
-### Problemas que encontrei no caminho:
+6. Rode o RPA:
+```powershell
+.venv\Scripts\python.exe main.py
+```
+
+Use sempre o Python do `.venv`. Um `python main.py` sem o venv ativado usa o Python global e falha com `ModuleNotFoundError: No module named 'dotenv'`. Se preferir digitar só `python`, ative o venv antes, com `.venv\Scripts\Activate.ps1`.
+
+A pasta `certificados/` (exceto o exemplo), o `.env`, as planilhas reais e `notas-emitidas/` ficam fora do Git. Quem clona o repositório precisa criar esses arquivos.
+
+Para testar numa máquina nova, rode primeiro em **homologação com `EMIT_NFSE=false`**. Isso valida o Playwright, os certificados e a planilha sem emitir nada.
+
+#### Cuidados ao preparar uma máquina nova (inclusive Windows 10)
+
+O RPA funciona no Windows 10 e no 11, mas o Windows precisa ser **64 bits**, porque o Playwright não roda em 32 bits. Para conferir, use Configurações → Sistema → Sobre → "Tipo de sistema". O Windows 10 não recebe mais suporte da Microsoft desde outubro de 2025, e versões futuras do Playwright podem deixar de suportá-lo. Por isso as versões estão fixadas no `requirements.txt`.
+
+- **Python:** no instalador, marque "Add python.exe to PATH". Se esquecer, crie o venv com `py -3.11 -m venv .venv`.
+- **Política de execução do PowerShell:** numa máquina nova ela costuma vir como `Restricted`, e isso bloqueia o `.venv\Scripts\Activate.ps1`. Use `.venv\Scripts\python.exe main.py` direto, que não precisa de ativação, ou libere a ativação com `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- **Download do Chromium:** o `playwright install chromium` baixa o navegador da internet. Em rede corporativa, proxy ou antivírus podem bloquear o download. Se travar, configure a variável `HTTPS_PROXY` ou peça a liberação do acesso.
+- **Certificados:** não precisam ser instalados no Windows. Basta copiar os `.pfx` e o `certificados.json` para `certificados/`. Leve esses arquivos por um meio seguro, porque o JSON tem as senhas.
+- **Git para Windows:** só é necessário para clonar o repositório. O openssl que vem com ele não é mais usado pelo RPA.
+- **Planilhas do Excel:** salve como **"CSV UTF-8 (delimitado por vírgulas)"**. O formato "CSV (separado por vírgulas)" grava em ANSI, e a leitura falha nas palavras com acento, como "Não". Com o Excel em português, o separador continua sendo `;`.
+- **Sessão aberta na área de trabalho:** o navegador abre visível e o captcha do DANFSe precisa de uma pessoa. Por isso o RPA tem que rodar com alguém logado no computador, e não como tarefa agendada em segundo plano.
+
+### Registro das notas emitidas
+
+Cada nota emitida é gravada em `notas-emitidas/registro-producao.csv` (ou `registro-homologacao.csv`) logo depois da emissão. Ao rodar uma planilha de novo, as notas que já estão no registro são puladas, então uma execução interrompida pode ser retomada com a mesma planilha sem gerar duplicatas.
+
+- A nota é reconhecida por emissor, competência, tomador, código municipal e valor. Corrigir a descrição não faz a nota ser emitida de novo.
+- Uma nota com status `a confirmar` teve o clique em emitir, mas o portal não confirmou o sucesso. Confira no portal: se ela não foi emitida, apague a linha do registro e rode de novo.
+- Para emitir de propósito uma nota que já está no registro, apague a linha correspondente.
+
+### Cadastrando Certificados
+
+O script escolhe o certificado de cada nota pelo `issuer_cnpj` da planilha, usando o mapa `certificados/certificados.json`, que fica fora do Git. Para cadastrar uma empresa:
+
+1. Coloque o `.pfx` em `certificados/`, com o nome no padrão `<CNPJ>-<Razao-Social>.pfx`.
+2. Adicione uma entrada no `certificados.json` (veja o formato em `certificados/certificados.exemplo.json`):
+```json
+{
+  "24796022000178": { "pfx": "24796022000178-Helder-Galvao-....pfx", "passphrase": "senha" }
+}
+```
+
+Uma planilha pode ter notas de várias empresas. Antes de abrir o navegador, o script abre cada certificado usado e confere se o CNPJ de dentro dele bate com o mapa e se ele ainda está na validade. Se algo estiver errado, ele para sem emitir nada e lista todos os problemas. Depois, faz um login por empresa e emite as notas dela.
+
+Os `.pfx` com criptografia antiga não precisam mais ser convertidos com openssl: o script faz a conversão na memória. As notas abaixo ficam como histórico.
+
+#### Histórico: conversão manual com openssl
 1. Certificado com criptografia antiga: o Playwright recusou o LIKA-2026.pfx ("Unsupported TLS certificate") porque ele usa algoritmos antigos que o OpenSSL 3 não aceita mais. Isso é comum em certificados A1 brasileiros. Gerei com o openssl uma cópia com criptografia AES, certificados/LIKA-2026-aes.pfx, com a mesma senha, e o CERT_PATH agora aponta para ela. O original ficou intacto e o arquivo temporário com a chave foi apagado. Os próximos certificados provavelmente vão precisar da mesma conversão:
+
 ```sh
 openssl pkcs12 -legacy -in X.pfx -nodes -out tmp.pem
 openssl pkcs12 -export -in tmp.pem -out X-aes.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
 ```
 Depois, apague o tmp.pem.
 
+No PowerShell o comando `openssl` não é reconhecido, porque ele vem com o Git para Windows e só está no PATH dentro do Git Bash. Chame-o pelo caminho completo:
+```powershell
+$openssl = "C:\Program Files\Git\ucrt64\bin\openssl.exe"
+& $openssl pkcs12 -legacy -in X.pfx -nodes -out tmp.pem
+& $openssl pkcs12 -export -in tmp.pem -out X-aes.pfx -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256
+Remove-Item tmp.pem
+```
+Outra opção é usar o Git Bash, ou adicionar `C:\Program Files\Git\ucrt64\bin` ao PATH do usuário.
 
-O que mudou:
-- CSV: a coluna ibs_cbs_info fica entre competence_date e simples_regime, na mesma ordem da tela. Aceita Sim ou Não, com ou sem acento e em qualquer caixa (nao, NÃO, s, n). Qualquer outro valor dá erro já na leitura do arquivo, indicando a linha problemática.
-- invoices.py: novo campo ibs_cbs_info e a função parse_yes_no(), que também pode ser usada em outras perguntas de Sim/Não no futuro.
-- main.py: com Não, o script marca "Não" como antes. Com Sim, ele para com um erro claro (ibs_cbs_info = Sim ainda não é suportado). Quando a resposta é "Sim", o portal abre campos extras que ainda não mapeamos, e é melhor parar do que seguir com a nota incompleta.
 
-A imunidade/exportação continua fixa em "Não", como você sugeriu.
-
-Para suportar o "Sim", grave com o Inspector um preenchimento marcando "Sim" no IBS/CBS e cole aqui. Pode ser agora ou quando for necessário.
+### Problemas que encontrei no caminho:
