@@ -1,10 +1,15 @@
-import csv
 import re
 from dataclasses import dataclass
-from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Callable
+from zipfile import BadZipFile
+
+from openpyxl import load_workbook
+from openpyxl.cell.cell import Cell
+from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.worksheet.worksheet import Worksheet
 
 # Códigos aceitos no campo "Regime de apuração dos tributos no Simples Nacional"
 SIMPLES_REGIMES = {"1", "2", "3"}
@@ -21,6 +26,16 @@ COLUMNS = (
     "nome_tomador", "municipio_prestacao", "codigo_tributacao_nacional", "codigo_complementar_municipal", "descricao",
     "valor", "iss_retido", "aliquota_simples",
 )
+
+# Aba lida da planilha: pelo nome, porque a aba ativa depende de onde o analista
+# parou ao salvar e a primeira muda se ele reordenar as abas
+SHEET_NAME = "Notas"
+TEMPLATE_PATH = "solicitacoes/nfse-a-emitir.exemplo.xlsx"
+
+CENTS = Decimal("0.01")
+# Diferença tratada como ruído de ponto flutuante do Excel (259.70999999 = 259,71).
+# Acima disso é uma casa decimal de verdade, que não pode ser arredondada em silêncio
+FLOAT_NOISE = Decimal("0.000001")
 
 
 class InvoiceReadError(ValueError):
@@ -47,44 +62,96 @@ class Invoice:
     simples_rate: Decimal  # alíquota do Simples Nacional em %, ex.: 8,79
 
 
+def is_number(value: object) -> bool:
+    return isinstance(value, (int, float))
+
+
+def parse_text(value: object) -> str:
+    # O Excel pode ter convertido o conteúdo sozinho ("04.12.01" em célula Geral vira
+    # data): o valor original se perdeu, então pede para digitar de novo em vez de adivinhar
+    if isinstance(value, date):
+        raise ValueError(f"o Excel converteu o conteúdo em data ({value:%d/%m/%Y}): formate a coluna como Texto e digite de novo")
+    if not isinstance(value, str):
+        raise ValueError(f"esperava um texto, mas a célula tem o número {value}: formate a coluna como Texto e digite de novo")
+    return value.strip()
+
+
 def parse_amount(value: str) -> Decimal:
     # Converte o formato pt-BR "1.234,56" para Decimal("1234.56"). Aceita "R$" e
-    # espaços (inclusive o não separável), que o Sheets/Excel incluem ao formatar como moeda
+    # espaços (inclusive o não separável), que o Sheets/Excel incluem ao formatar como moeda.
+    # O ponto só vale como milhar: "259.71" viraria 25971 se fosse apenas removido
     text = "".join(value.replace("R$", "").split())
+    if not re.fullmatch(r"(\d{1,3}(\.\d{3})+|\d+)(,\d+)?", text):
+        raise ValueError(f"número inválido: {value!r} (use o formato 1.234,56)")
+    return Decimal(text.replace(".", "").replace(",", "."))
+
+
+def number_from_float(value: int | float, multiplier: int = 1) -> Decimal:
+    # repr() dá o menor decimal que representa o float. O ruído só é removido de células
+    # numéricas: um texto traz exatamente os dígitos que a pessoa escreveu
+    number = Decimal(repr(value)) * multiplier
     try:
-        return Decimal(text.replace(".", "").replace(",", "."))
+        rounded = number.quantize(CENTS, rounding=ROUND_HALF_UP)
     except InvalidOperation:
-        raise ValueError(f"número inválido: {value!r} (use o formato 1.234,56)") from None
+        raise ValueError(f"número grande demais: {value}") from None
+    return rounded if abs(number - rounded) < FLOAT_NOISE else number
 
 
-def parse_two_decimals(value: str) -> Decimal:
+def parse_number(value: object) -> Decimal:
+    if isinstance(value, str):
+        return parse_amount(value)
+    if is_number(value):
+        return number_from_float(value)
+    raise ValueError(f"número inválido: a célula tem uma data ({value}), confira o formato da coluna")
+
+
+def check_two_decimals(number: Decimal, value: object) -> Decimal:
     # Os campos de valor e percentual do portal têm máscara de 2 casas: com mais
     # casas a máscara desloca os dígitos ("0,879" vira "8,79"), então recusamos
-    number = parse_amount(value)
-    if number != number.quantize(Decimal("0.01")):
+    try:
+        is_valid = number == number.quantize(CENTS)
+    except InvalidOperation:
+        raise ValueError(f"número grande demais: {value}") from None
+    if not is_valid:
         raise ValueError(f"valor inválido: {value!r} (use no máximo 2 casas decimais)")
     return number
 
 
-def parse_simples_rate(value: str) -> Decimal:
-    # Alíquota em %: maior que zero e menor que 100; aceita "4,50%" (formato de percentual do Sheets)
-    rate = parse_two_decimals(value.replace("%", ""))
-    if not 0 < rate < 100:
-        raise ValueError(f"alíquota inválida: {value!r} (use um percentual entre 0 e 100)")
+def parse_two_decimals(value: object) -> Decimal:
+    return check_two_decimals(parse_number(value), value)
+
+
+def parse_simples_rate(value: object, is_percent_format: bool = False) -> Decimal:
+    # Alíquota em %. Em célula com formato de percentual o Excel guarda a fração:
+    # 8,39% chega como 0.0839, por isso o formato da célula decide a escala
+    if isinstance(value, str):
+        number = parse_amount(value.replace("%", ""))  # "4,50%" é o formato de percentual do Sheets
+    elif is_percent_format and is_number(value):
+        number = number_from_float(value, 100)
+    else:
+        number = parse_number(value)
+    rate = check_two_decimals(number, value)
+    # Abaixo de 1 quase sempre é fração sem o formato de %: 0,08 seria 8%, não 0,08%
+    if not 1 <= rate < 100:
+        raise ValueError(f"alíquota inválida: {rate}% (use um percentual de 1 a 100, ex.: 8,39)")
     return rate
 
 
-def parse_competence_date(value: str) -> str:
+def parse_competence_date(value: object) -> str:
     # Valida a data e devolve no formato dd/mm/aaaa esperado pelo portal
+    if isinstance(value, date):  # datetime também é date
+        return value.strftime("%d/%m/%Y")
+    if not isinstance(value, str):
+        raise ValueError(f"data inválida: {value!r} (a célula é um número; use o formato de data ou o texto dd/mm/aaaa)")
     try:
         return datetime.strptime(value.strip(), "%d/%m/%Y").strftime("%d/%m/%Y")
     except ValueError:
         raise ValueError(f"data inválida: {value!r} (use dd/mm/aaaa)") from None
 
 
-def parse_yes_no(value: str) -> bool:
+def parse_yes_no(value: object) -> bool:
     # Aceita Sim/Não da planilha, com ou sem acento e em qualquer caixa
-    answer = value.strip().lower()
+    answer = parse_text(value).lower()
     if answer in {"sim", "s"}:
         return True
     if answer in {"não", "nao", "n"}:
@@ -92,21 +159,31 @@ def parse_yes_no(value: str) -> bool:
     raise ValueError(f"valor inválido: {value!r} (use Sim ou Não)")
 
 
-def parse_simples_regime(value: str) -> str:
-    # Garante que o código existe entre as opções do portal
-    code = value.strip()
+def parse_simples_regime(value: object) -> str:
+    # Garante que o código existe entre as opções do portal. Em célula numérica o
+    # regime pode chegar como 1.0, que o <select> do portal não reconhece
+    code = str(int(value)) if isinstance(value, float) and value.is_integer() else str(value).strip()
     if code not in SIMPLES_REGIMES:
         raise ValueError(f"regime inválido: {code!r} (use 1, 2 ou 3)")
     return code
 
 
-def parse_city_state(value: str) -> tuple[str, str]:
+def parse_city_state(value: object) -> tuple[str, str]:
     # Separa "Rio Claro/RJ" em ("Rio Claro", "RJ"); a busca do portal não aceita a "/"
-    city, sep, state = value.strip().rpartition("/")
+    city, sep, state = parse_text(value).rpartition("/")
     city, state = city.strip(), state.strip().upper()
     if not sep or not city or state not in STATES:
         raise ValueError(f"município inválido: {value!r} (use Cidade/UF, ex.: Rio Claro/RJ)")
     return city, state
+
+
+def document_text(value: object) -> str:
+    # Documento em célula numérica já perdeu os zeros à esquerda. Não completa com
+    # zeros: 11 dígitos podem ser um CPF ou um CNPJ cortado, e errar emitiria uma
+    # nota definitiva para outro tomador
+    if is_number(value):
+        raise ValueError(f"o documento chegou como número ({value}) e pode ter perdido zeros à esquerda: formate a coluna como Texto e digite de novo")
+    return re.sub(r"[\s./-]", "", parse_text(value)).upper()
 
 
 def cnpj_check_digit(base: str) -> str:
@@ -117,10 +194,10 @@ def cnpj_check_digit(base: str) -> str:
     return "0" if remainder < 2 else str(11 - remainder)
 
 
-def parse_cnpj(value: str) -> str:
+def parse_cnpj(value: object) -> str:
     # Aceita com ou sem pontuação ("24.796.022/0001-78") e o CNPJ alfanumérico
     # (vigente desde 07/2026); devolve só os 14 caracteres em maiúsculas
-    cnpj = re.sub(r"[\s./-]", "", value).upper()
+    cnpj = document_text(value)
     if not re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", cnpj):
         raise ValueError(f"CNPJ inválido: {value!r} (use 14 caracteres, com ou sem pontuação)")
     first = cnpj_check_digit(cnpj[:12])
@@ -129,38 +206,70 @@ def parse_cnpj(value: str) -> str:
     return cnpj
 
 
-def parse_text(value: str) -> str:
-    return value.strip()
+def cpf_check_digit(base: str) -> str:
+    # Módulo 11 com pesos decrescentes que terminam em 2 (10 a 2 e depois 11 a 2)
+    remainder = sum(int(char) * weight for char, weight in zip(base, range(len(base) + 1, 1, -1))) % 11
+    return "0" if remainder < 2 else str(11 - remainder)
 
 
-def read_field(row: dict[str, str], line: int, column: str, parser: Callable[[str], object]):
+def parse_taker_document(value: object) -> str:
+    # Confere o tamanho e os dígitos verificadores: um documento colado sem os zeros
+    # à esquerda ("1685053000156") só seria percebido na busca do portal
+    document = document_text(value)
+    if len(document) == 14:
+        return parse_cnpj(document)
+    if len(document) != 11 or not document.isdigit():
+        raise ValueError(f"documento inválido: {value!r} (use um CPF de 11 dígitos ou um CNPJ de 14 caracteres, com os zeros à esquerda)")
+    first = cpf_check_digit(document[:9])
+    if len(set(document)) == 1 or document[9:] != first + cpf_check_digit(document[:9] + first):
+        raise ValueError(f"CPF inválido: {value!r} (dígito verificador não confere)")
+    return document
+
+
+def is_percent_format(cell: Cell) -> bool:
+    # Ignora "%" escrito como texto no formato (0.00"%"), que só muda a exibição
+    return "%" in re.sub(r'"[^"]*"|\\.', "", cell.number_format)
+
+
+def read_cell(cell: Cell, formula_cell: Cell, required: bool) -> object:
+    # Regras comuns a todas as colunas, antes do parser específico
+    if cell.data_type == "e":
+        raise ValueError(f"a célula tem o erro {cell.value} do Excel: corrija a fórmula")
+    if cell.value is None and formula_cell.data_type == "f":
+        # Sem valor salvo a fórmula é lida como vazia (ex.: arquivo que não foi salvo pelo Excel)
+        raise ValueError("a fórmula não tem valor calculado: abra o arquivo no Excel e salve")
+    if isinstance(cell.value, bool):  # testado antes de número porque bool é int em Python
+        raise ValueError(f"a célula tem o valor lógico {cell.value}: digite o conteúdo da coluna")
+    if cell.value is None or (isinstance(cell.value, str) and not cell.value.strip()):
+        if required:
+            raise ValueError("a célula está vazia")
+        return ""
+    return cell.value
+
+
+def read_field(cell: Cell, formula_cell: Cell, column: str, parser: Callable[[object], object], required: bool = True):
     # Aplica o parser na célula e, em caso de erro, informa a linha e a coluna
     try:
-        return parser(row[column])
+        return parser(read_cell(cell, formula_cell, required))
     except ValueError as error:
-        raise InvoiceReadError(f"Linha {line}, coluna {column}: {error}") from error
+        raise InvoiceReadError(f"Linha {cell.row}, coluna {cell.column_letter} ({column}): {error}") from error
 
 
-def parse_row(row: dict[str, str], line: int) -> Invoice:
-    # Com menos células que o cabeçalho o DictReader preenche com None; com mais,
-    # guarda as sobras na chave None. Os dois casos costumam ser ";" a mais ou a
-    # menos (ex.: um ";" dentro da descrição)
-    if None in row.values():
-        raise InvoiceReadError(f"Linha {line}: a linha tem menos colunas que o cabeçalho (confira os ;)")
-    if None in row:
-        raise InvoiceReadError(f"Linha {line}: a linha tem mais colunas que o cabeçalho (confira os ;)")
+def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int]) -> Invoice:
+    def field(column: str, parser: Callable[[object], object] = parse_text, required: bool = True):
+        index = header[column]
+        return read_field(row[index], formula_row[index], column, parser, required)
 
-    def field(column: str, parser: Callable[[str], object] = parse_text):
-        return read_field(row, line, column, parser)
-
+    rate_cell = row[header["aliquota_simples"]]
     service_city, service_state = field("municipio_prestacao", parse_city_state)
     return Invoice(
         issuer_cnpj=field("cnpj_emissor", parse_cnpj),
         competence_date=field("data_competencia", parse_competence_date),
         ibs_cbs_info=field("info_ibs_cbs", parse_yes_no),
         simples_regime=field("regime_simples", parse_simples_regime),
-        taker_document=field("documento_tomador"),
-        taker_name=field("nome_tomador"),
+        taker_document=field("documento_tomador", parse_taker_document),
+        # O portal preenche o nome a partir da busca do documento: na planilha é opcional
+        taker_name=field("nome_tomador", required=False),
         service_city=service_city,
         service_state=service_state,
         service_code=field("codigo_tributacao_nacional"),
@@ -168,27 +277,66 @@ def parse_row(row: dict[str, str], line: int) -> Invoice:
         description=field("descricao"),
         amount=field("valor", parse_two_decimals),
         iss_withheld=field("iss_retido", parse_yes_no),
-        simples_rate=field("aliquota_simples", parse_simples_rate),
+        simples_rate=field("aliquota_simples", lambda value: parse_simples_rate(value, is_percent_format(rate_cell))),
     )
 
 
-def is_blank(row: dict[str, str]) -> bool:
-    # Linhas só com separadores (";;;;"), comuns ao colar do Sheets/Excel
-    return all(not (value or "").strip() for key, value in row.items() if key is not None)
+def is_blank(row: tuple[Cell, ...], formula_row: tuple[Cell, ...]) -> bool:
+    # Linhas vazias, comuns ao colar no Excel. Uma linha só com fórmulas sem valor salvo
+    # também parece vazia na leitura de valores, por isso olha as duas leituras
+    has_value = any(str(cell.value).strip() for cell in row if cell.value is not None)
+    return not has_value and not any(cell.data_type == "f" for cell in formula_row)
+
+
+def read_header(sheet: Worksheet) -> dict[str, int]:
+    # Devolve a posição de cada coluna, sem depender da ordem na planilha
+    header: dict[str, int] = {}
+    for index, cell in enumerate(sheet[1]):
+        name = str(cell.value).strip() if cell.value is not None else ""
+        if name in header:
+            raise InvoiceReadError(f"Linha 1 (cabeçalho), coluna {cell.column_letter}: a coluna {name} está repetida")
+        if name:
+            header[name] = index
+    missing = [column for column in COLUMNS if column not in header]
+    if missing:
+        raise InvoiceReadError(f"Linha 1 (cabeçalho): faltam as colunas {', '.join(missing)} (use o modelo {TEMPLATE_PATH})")
+    return header
+
+
+def open_workbook(path: str, data_only: bool):
+    try:
+        return load_workbook(path, data_only=data_only)
+    except FileNotFoundError:
+        raise InvoiceReadError(f"{path}: planilha não encontrada (confira o INVOICES_PATH no .env)") from None
+    except PermissionError:
+        raise InvoiceReadError(f"{path}: não foi possível abrir a planilha: feche o arquivo no Excel e rode de novo") from None
+    except (BadZipFile, InvalidFileException, KeyError):
+        raise InvoiceReadError(f"{path}: o arquivo não é um .xlsx válido (pode ser um .csv renomeado ou uma planilha protegida por senha)") from None
 
 
 def load_invoices(path: str) -> list[Invoice]:
-    # utf-8-sig aceita o BOM que o Excel grava; ";" é o separador do Excel pt-BR
-    with Path(path).open(newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f, delimiter=";")
-        # Cabeçalho incompleto costuma ser separador errado (ex.: "," no CSV exportado do Sheets)
-        missing = [column for column in COLUMNS if column not in (reader.fieldnames or [])]
-        if missing:
-            raise InvoiceReadError(f"Linha 1 (cabeçalho): faltam as colunas {', '.join(missing)} (confira se o separador é ;)")
-        invoices = []
-        for row in reader:
-            if is_blank(row):
-                continue
-            # line_num é a linha do arquivo onde o registro termina (conta descrições com quebra de linha)
-            invoices.append(parse_row(row, reader.line_num))
-        return invoices
+    if Path(path).suffix.lower() != ".xlsx":
+        raise InvoiceReadError(f"{path}: o formato {Path(path).suffix or 'sem extensão'} não é aceito; salve a planilha como .xlsx a partir do modelo {TEMPLATE_PATH}")
+    # data_only=True traz o valor calculado das fórmulas, mas não diferencia fórmula sem
+    # valor salvo de célula vazia; a segunda leitura, com as fórmulas, resolve isso
+    workbook = open_workbook(path, data_only=True)
+    if SHEET_NAME not in workbook.sheetnames:
+        raise InvoiceReadError(f"{path}: a aba {SHEET_NAME} não existe (abas encontradas: {', '.join(workbook.sheetnames)})")
+    sheet = workbook[SHEET_NAME]
+    formula_sheet = open_workbook(path, data_only=False)[SHEET_NAME]
+    header = read_header(sheet)
+    named_columns = set(header.values())
+
+    invoices = []
+    for row, formula_row in zip(sheet.iter_rows(min_row=2), formula_sheet.iter_rows(min_row=2)):
+        if is_blank(row, formula_row):
+            continue
+        line = row[0].row
+        # Linha oculta ou filtrada é recusada para não emitir uma nota que a pessoa não está vendo
+        if sheet.row_dimensions[line].hidden:
+            raise InvoiceReadError(f"Linha {line}: a linha está oculta ou filtrada; mostre a linha ou apague o conteúdo dela")
+        for index, cell in enumerate(row):
+            if index not in named_columns and cell.value is not None and str(cell.value).strip():
+                raise InvoiceReadError(f"Linha {line}, coluna {cell.column_letter}: há um valor em coluna sem cabeçalho")
+        invoices.append(parse_row(row, formula_row, header))
+    return invoices

@@ -24,7 +24,7 @@ Copy-Item .env.example .env
 
 4. Cadastre os certificados: coloque os `.pfx` em `certificados/` e crie o `certificados/certificados.json` a partir de `certificados/certificados.exemplo.json`, com o CNPJ, o arquivo e a senha de cada empresa. Veja [Cadastrando Certificados](#cadastrando-certificados).
 
-5. Coloque a planilha de notas em `solicitacoes/`, em CSV separado por `;`, com as colunas de `solicitacoes/nfse-a-emitir.exemplo.csv`.
+5. Coloque a planilha de notas em `solicitacoes/`, em `.xlsx`, feita a partir do modelo `solicitacoes/nfse-a-emitir.exemplo.xlsx`. Veja [Preenchendo a planilha](#preenchendo-a-planilha).
 
 6. Rode o RPA:
 ```powershell
@@ -58,8 +58,23 @@ O RPA funciona no Windows 10 e no 11, mas o Windows precisa ser **64 bits**, por
 - **Download do Chromium:** o `playwright install chromium` baixa o navegador da internet. Em rede corporativa, proxy ou antivírus podem bloquear o download. Se travar, configure a variável `HTTPS_PROXY` ou peça a liberação do acesso.
 - **Certificados:** não precisam ser instalados no Windows. Basta copiar os `.pfx` e o `certificados.json` para `certificados/`. Leve esses arquivos por um meio seguro, porque o JSON tem as senhas.
 - **Git para Windows:** só é necessário para clonar o repositório. O openssl que vem com ele não é mais usado pelo RPA.
-- **Planilhas do Excel:** salve como **"CSV UTF-8 (delimitado por vírgulas)"**. O formato "CSV (separado por vírgulas)" grava em ANSI, e a leitura falha nas palavras com acento, como "Não". Com o Excel em português, o separador continua sendo `;`.
 - **Sessão aberta na área de trabalho:** o navegador abre visível e o captcha do DANFSe precisa de uma pessoa. Por isso o RPA tem que rodar com alguém logado no computador, e não como tarefa agendada em segundo plano.
+
+### Preenchendo a planilha
+
+O RPA só lê `.xlsx`, na aba `Notas`. Faça uma cópia de `solicitacoes/nfse-a-emitir.exemplo.xlsx`, troque a linha de exemplo pelas notas e aponte o `INVOICES_PATH` do `.env` para a cópia. O modelo já traz as colunas de documento e de código formatadas como texto e listas suspensas para Sim/Não e para o regime. Para recriá-lo, rode `.venv\Scripts\python.exe build_invoice_template.py`.
+
+Antes de abrir o navegador, o script confere a planilha inteira e para no primeiro erro, informando a linha e a coluna.
+
+- **Ao colar dados:** use "Colar especial → Valores". Colar normal apaga os formatos e as listas do modelo.
+- **CNPJ e CPF:** precisam estar como texto, com os zeros à esquerda. Documento em célula numérica é recusado, porque pode ter perdido os zeros.
+- **Códigos de serviço:** também como texto. Em célula Geral, o Excel pode transformar `04.12.01` em data, e o script recusa.
+- **Valores:** até 2 casas decimais. Um valor calculado como `1234,565` é recusado, mesmo que o Excel mostre `1.234,57`.
+- **Alíquota:** use `8,39` ou uma célula com formato de percentual mostrando `8,39%`. Abaixo de 1% é recusada, porque costuma ser erro de formatação.
+- **Data de competência:** em um Excel com região diferente de português (Brasil), `03/11/2026` pode ser gravada como 11 de março, e o script não tem como detectar. Confira a competência na tela de revisão.
+- **Fórmulas:** são aceitas, mas salve o arquivo no Excel antes de rodar, para o valor calculado ficar gravado. Feche a planilha ao rodar se aparecer erro de acesso.
+- **Linhas ocultas ou filtradas:** são recusadas, para não emitir uma nota que não está à vista. Mostre a linha ou apague o conteúdo dela.
+- **Nome do tomador:** é opcional, porque o portal preenche o nome a partir do documento.
 
 ### Registro das notas emitidas
 
