@@ -44,6 +44,11 @@ Para gravar um fluxo novo no portal, rode o script auxiliar. Ele pede o certific
 
 Clique em "Record" no Inspector para gravar e em "Resume" para encerrar. O `EMIT_NFSE` não protege esse modo: o que você fizer na janela vale de verdade, então prefira a homologação.
 
+Cada DANFSe baixado é renomeado para `NFSe <número> - <prestador> x <tomador>.pdf`, com os dados lidos do próprio PDF. Se não der para renomear, por exemplo quando já existe um arquivo com esse nome, o PDF fica com o nome da chave de acesso e o script mostra um aviso. Para renomear os PDFs que já estão em `DANFSE_DIR`:
+```powershell
+.venv\Scripts\python.exe rename_danfse.py
+```
+
 #### Cuidados ao preparar uma máquina nova (inclusive Windows 10)
 
 O RPA funciona no Windows 10 e no 11, mas o Windows precisa ser **64 bits**, porque o Playwright não roda em 32 bits. Para conferir, use Configurações → Sistema → Sobre → "Tipo de sistema". O Windows 10 não recebe mais suporte da Microsoft desde outubro de 2025, e versões futuras do Playwright podem deixar de suportá-lo. Por isso as versões estão fixadas no `requirements.txt`.

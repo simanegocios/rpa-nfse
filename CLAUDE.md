@@ -12,9 +12,12 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # Executar (Windows, venv local com Python 3.11)
 .venv\Scripts\python.exe main.py
 
-# Dependências: playwright, python-dotenv e cryptography
+# Dependências: playwright, python-dotenv, cryptography e pypdf
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m playwright install chromium
+
+# Renomear os DANFSe já baixados em DANFSE_DIR
+.venv\Scripts\python.exe rename_danfse.py
 
 # Gravar um fluxo novo no portal para mapear campos: loga com o certificado
 # escolhido (menu ou CNPJ no argumento) e abre o Inspector com page.pause()
@@ -39,6 +42,9 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - Identidade da nota: emissor + competência + documento do tomador (sem pontuação) + código municipal + valor. A descrição fica de fora de propósito, para que corrigir o texto depois não emita a nota de novo. Notas iguais repetidas na planilha consomem uma linha do registro cada.
   - Cada nota é gravada **logo após** o `emit_step`, antes do captcha. Se o `emit_step` falha, a nota é gravada como `a confirmar`, porque o clique pode ter emitido mesmo sem a mensagem de sucesso. As duas situações são puladas nas próximas execuções; para emitir de novo, apague a linha do registro.
   - Com `EMIT_NFSE=false` as notas registradas também são puladas, mas nada é gravado.
+- `danfse.py`: lê o texto do PDF com a `pypdf` e renomeia o DANFSe para `NFSe <número> - <prestador> x <tomador>.pdf`.
+  - `download_danfse` renomeia logo depois de salvar. Se a leitura falhar ou o nome já existir, o PDF fica com o nome da chave de acesso e o script só avisa. Nunca sobrescreve.
+  - `rename_danfse.py` aplica o mesmo a todos os PDFs de `DANFSE_DIR`, para os baixados antes.
 - `main.py`: todo o fluxo no navegador.
   - As notas são agrupadas por `issuer_cnpj` na ordem da primeira aparição. Cada emissor ganha um contexto novo (`open_context`) e um login próprio, porque o Playwright só aceita um certificado por origem em cada contexto. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
   - Para cada nota: `fill_people_step` → `fill_service_step` → `fill_values_step` → (`emit_step` + `download_danfse`).
