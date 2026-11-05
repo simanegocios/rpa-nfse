@@ -1,4 +1,3 @@
-import csv
 import os
 import re
 import time
@@ -14,7 +13,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from invoices import (
-    Invoice, InvoiceReadError, document_text, is_blank, open_workbook, parse_amount,
+    Invoice, InvoiceReadError, document_text, is_blank, open_workbook,
     parse_competence_date, parse_text, parse_two_decimals, read_field,
 )
 
@@ -122,52 +121,17 @@ def save_workbook(workbook: Workbook, path: Path):
     os.replace(temporary, path)
 
 
-def row_from_csv(row: dict[str, str]) -> dict[str, object]:
-    # O horário só é informativo: se o Excel mudou o formato no .csv, fica como texto
-    try:
-        emitted_at: object = datetime.strptime(row["emitted_at"].strip(), TIMESTAMP_FORMAT)
-    except ValueError:
-        emitted_at = row["emitted_at"]
-    return {
-        **{attribute: row[attribute] for attribute in COLUMNS},
-        "emitted_at": emitted_at,
-        "competence_date": datetime.strptime(parse_competence_date(row["competence_date"]), DATE_FORMAT),
-        "amount": parse_amount(row["amount"]),
-    }
-
-
 class EmissionLog:
     # Registro das notas já emitidas, um arquivo por ambiente: o que foi emitido
     # em homologação não impede a emissão em produção. Cada nota é gravada logo
     # após a emissão, então uma execução interrompida não perde o que já saiu
-    def __init__(self, path: Path, legacy_csv_path: Path):
+    def __init__(self, path: Path):
         self.path = path
         # Linhas do registro por identidade; duas notas iguais na planilha
         # consomem duas linhas, então notas repetidas de propósito continuam funcionando
         self.entries: dict[tuple, list[dict[str, object]]] = defaultdict(list)
-        self.migrate_legacy_csv(legacy_csv_path)
         if path.is_file():
             self.load()
-
-    def migrate_legacy_csv(self, legacy_path: Path):
-        # Um .csv antigo ignorado faria as notas dele serem emitidas de novo, então
-        # ele é convertido; com os dois arquivos não dá para saber qual vale, e o script para
-        if not legacy_path.is_file():
-            return
-        if self.path.is_file():
-            raise InvoiceReadError(
-                f"{legacy_path}: existe junto com {self.path}. Passe para o .xlsx as notas que faltarem "
-                f"e renomeie ou apague o .csv, para nenhuma nota ser emitida de novo")
-        with legacy_path.open(newline="", encoding="utf-8-sig") as f:
-            rows = [row_from_csv(row) for row in csv.DictReader(f, delimiter=";")]
-        workbook = new_workbook()
-        for row in rows:
-            append_row(workbook[SHEET_NAME], row)
-        save_workbook(workbook, self.path)
-        # Só renomeia depois de o .xlsx estar salvo; o .csv fica como cópia de segurança
-        backup = legacy_path.with_name(f"{legacy_path.name}.migrado")
-        legacy_path.replace(backup)
-        print(f"Registro convertido: {len(rows)} nota(s) de {legacy_path} para {self.path} (original mantido em {backup})")
 
     def load(self):
         workbook = open_workbook(str(self.path), data_only=True)

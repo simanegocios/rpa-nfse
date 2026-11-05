@@ -84,7 +84,6 @@ Cada nota emitida é gravada em `notas-emitidas/registro-de-nfse-emitidas-produc
 - Uma nota com situação `a confirmar` teve o clique em emitir, mas o portal não confirmou o sucesso. Confira no portal: se ela não foi emitida, apague a linha do registro e rode de novo.
 - Para emitir de propósito uma nota que já está no registro, apague a linha correspondente.
 - Feche o registro no Excel antes de rodar. Se ele for aberto durante a execução, o script espera o arquivo ser fechado para gravar a nota.
-- Um `registro-producao.csv` ou `registro-homologacao.csv` antigo é convertido sozinho na primeira execução, e o original fica como `.csv.migrado`.
 
 ### Cadastrando Certificados
 
