@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Visão geral
 
-RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (nfse.gov.br). Ele faz login com certificado A1 (`.pfx`), lê as notas de um CSV e preenche o formulário da DPS etapa por etapa. Ao final pode emitir a nota e baixar o DANFSe (PDF).
+RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (nfse.gov.br). Ele faz login com certificado A1 (`.pfx`), lê as notas de uma planilha `.xlsx` e preenche o formulário da DPS etapa por etapa. Ao final pode emitir a nota e baixar o DANFSe (PDF).
 
 ## Comandos
 
@@ -12,9 +12,12 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # Executar (Windows, venv local com Python 3.11)
 .venv\Scripts\python.exe main.py
 
-# Dependências: playwright, python-dotenv, cryptography e pypdf
+# Dependências: playwright, python-dotenv, cryptography, pypdf e openpyxl
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m playwright install chromium
+
+# Recriar o modelo solicitacoes/nfse-a-emitir.exemplo.xlsx
+.venv\Scripts\python.exe build_invoice_template.py
 
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
@@ -31,14 +34,21 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 
 ## Arquitetura
 
-- `invoices.py`: lê e valida o CSV (`;` como separador, `utf-8-sig` por causa do BOM do Excel, números em pt-BR `1.234,56`). Cada linha vira um `Invoice`. Os erros de formato aparecem **na leitura**, antes de abrir o navegador, como `InvoiceReadError` com a linha e a coluna da célula. Cada `parse_*` só levanta `ValueError` com a explicação, e `read_field` acrescenta a posição. Os parsers aceitam as variações de formatação comuns ao colar do Google Sheets/Excel (`R$`, espaço não separável, `%`, linhas só com `;`).
+- `invoices.py`: lê e valida a planilha `.xlsx`, o único formato de entrada, na aba `Notas` (`SHEET_NAME`). Cada linha vira um `Invoice`. Os erros de formato aparecem **na leitura**, antes de abrir o navegador, como `InvoiceReadError` com a linha e a coluna da célula. Cada `parse_*` só levanta `ValueError` com a explicação, e `read_field` acrescenta a posição.
   As colunas da planilha ficam em português (`COLUMNS`), e `parse_row` as traduz para os atributos em inglês do `Invoice`. O `cnpj_emissor` é normalizado por `parse_cnpj`, que aceita pontuação e o CNPJ alfanumérico (vigente desde 07/2026) e confere os dígitos verificadores.
+  - O arquivo é aberto duas vezes: `data_only=True` traz os valores e `data_only=False` distingue fórmula sem valor salvo de célula vazia.
+  - `read_cell` aplica as regras comuns: recusa erro do Excel, fórmula sem valor, booleano e célula vazia (`nome_tomador` é opcional, porque o portal o preenche). Linhas ocultas ou filtradas com dados são recusadas, para não emitir uma nota que a pessoa não está vendo.
+  - Os parsers recebem o tipo real da célula. Documentos, códigos e Sim/Não só aceitam texto. **CNPJ/CPF numérico é recusado e nunca completado com zeros**, porque 11 dígitos podem ser um CPF ou um CNPJ cortado. `parse_taker_document` confere tamanho e dígitos verificadores.
+  - Números viram `Decimal` por `number_from_float`, que remove só o ruído de ponto flutuante (`259.70999999` vira `259.71`; `1234.565` continua recusado). Texto em pt-BR (`1.234,56`, `R$`, espaço não separável) continua aceito, e `parse_amount` recusa `259.71`, que viraria `25971`.
+  - A alíquota usa o formato da célula: com `%`, o Excel guarda a fração e `0.0839` vira `8,39`. Abaixo de 1 é recusada em qualquer forma.
+- `build_invoice_template.py`: `write_workbook` gera a planilha com colunas de texto e listas suspensas. O script grava o modelo `solicitacoes/nfse-a-emitir.exemplo.xlsx`, que é versionado no Git.
 - `certificates.py`: mapa CNPJ → certificado e conferência na inicialização.
   - `prepare_certificates` abre só os `.pfx` dos emissores da planilha, **antes de abrir o navegador**. Ele confere se o CNPJ de dentro do certificado bate com o mapa e se o certificado está na validade (com aviso a menos de 30 dias do vencimento). Todos os problemas aparecem juntos num `CertificateError`.
   - O CNPJ é lido do SubjectAltName (otherName OID `2.16.76.1.3.3`, padrão ICP-Brasil), com o CN `RAZAO SOCIAL:CNPJ` como segunda fonte.
   - A `cryptography` abre os `.pfx` legados (RC2/3DES) e os recriptografa em AES **só na memória**. O Playwright recebe bytes (`pfx`), não o caminho.
 - `emission_log.py`: registro das notas emitidas, para evitar duplicatas quando uma execução é interrompida ou a planilha roda de novo.
-  - Fica em `DANFSE_DIR/registro-<ambiente>.csv`, um arquivo por ambiente: o que saiu em homologação não bloqueia produção.
+  - Fica em `DANFSE_DIR/registro-de-nfse-emitidas-<ambiente>.xlsx` (aba `Registro`), um arquivo por ambiente: o que saiu em homologação não bloqueia produção.
+  - O `.xlsx` é reescrito a cada nota, em arquivo temporário seguido de troca atômica. O Excel trava o arquivo aberto: `ensure_writable` confere antes de abrir o navegador, e `record` espera a pessoa fechar o arquivo, porque a nota já saiu e não pode ficar sem registro.
   - Identidade da nota: emissor + competência + documento do tomador (sem pontuação) + código municipal + valor. A descrição fica de fora de propósito, para que corrigir o texto depois não emita a nota de novo. Notas iguais repetidas na planilha consomem uma linha do registro cada.
   - Cada nota é gravada **logo após** o `emit_step`, antes do captcha. Se o `emit_step` falha, a nota é gravada como `a confirmar`, porque o clique pode ter emitido mesmo sem a mensagem de sucesso. As duas situações são puladas nas próximas execuções; para emitir de novo, apague a linha do registro.
   - Com `EMIT_NFSE=false` as notas registradas também são puladas, mas nada é gravado.
@@ -57,7 +67,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 
 - `AMBIENTE=homologacao|producao` escolhe o sufixo das variáveis (`CERT_ORIGIN_HOMOLOGACAO`, `DPS_PEOPLE_URL_PRODUCAO` etc.). Um valor inválido aborta o script.
 - `CERTS_MAP_PATH` (padrão `./certificados/certificados.json`): o mapa `{"<cnpj>": {"pfx": "...", "passphrase": "..."}}`, com o `pfx` relativo à pasta do JSON. O formato está em `certificados/certificados.exemplo.json`, o único arquivo dessa pasta que vai para o Git.
-- `INVOICES_PATH`: o CSV de entrada (em `solicitacoes/`; só `*.exemplo.csv` vai para o Git).
+- `INVOICES_PATH`: a planilha `.xlsx` de entrada (em `solicitacoes/`; só `*.exemplo.xlsx` vai para o Git). Outra extensão aborta na leitura.
 - `EMIT_NFSE`:
   - `false` (padrão), modo de conferência: preenche tudo, para na tela de revisão e chama `page.pause()`. Clique em "Resume" no Inspector para seguir para a próxima nota.
   - `true`: **emite de verdade** (definitivo) e baixa o DANFSe em `DANFSE_DIR` (`notas-emitidas/`).
@@ -68,7 +78,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 - **O download do DANFSe exige hCaptcha resolvido por uma pessoa.** O script espera até 5 min (`CAPTCHA_TIMEOUT_MS`). Os cliques no captcha nunca devem ser automatizados. O PDF precisa de `download.save_as()`, porque a pasta temporária do Playwright é apagada quando o navegador fecha.
 - **Os campos numéricos têm máscara de 2 casas.** Com mais casas os dígitos se deslocam (`0,879` vira `8,79`), por isso `parse_two_decimals` recusa esses valores.
 - **A busca de município não aceita "/".** Digita-se só a cidade, e o resultado é comparado com `Cidade/UF` normalizado (sem acento nem caixa, hífen e apóstrofo tratados como espaço).
-- O nome do tomador é somente leitura: o portal o preenche após a busca do CPF/CNPJ (`nome_tomador` do CSV não é digitado).
+- O nome do tomador é somente leitura: o portal o preenche após a busca do CPF/CNPJ (`nome_tomador` da planilha é opcional e não é digitado).
 - O código complementar municipal só carrega depois do código de tributação nacional.
 
 ### Ainda não suportado (o script levanta `NotImplementedError` de propósito)

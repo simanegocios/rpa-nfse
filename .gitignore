@@ -3,7 +3,7 @@
 /certificados/*
 !/certificados/certificados.exemplo.json
 /solicitacoes/*
-!/solicitacoes/*.exemplo.csv
+!/solicitacoes/*.exemplo.xlsx
 __pycache__
 
 /notas-emitidas/
