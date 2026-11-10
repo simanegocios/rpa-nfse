@@ -23,8 +23,8 @@ STATES = {
 # Colunas obrigatórias no cabeçalho da planilha, na ordem da tela do portal
 COLUMNS = (
     "cnpj_emissor", "data_competencia", "info_ibs_cbs", "regime_simples", "documento_tomador",
-    "nome_tomador", "municipio_prestacao", "codigo_tributacao_nacional", "codigo_complementar_municipal", "descricao_do_servico",
-    "valor", "iss_retido", "aliquota_simples",
+    "nome_tomador", "municipio_prestacao", "codigo_tributacao_nacional", "codigo_complementar_municipal", "codigo_nbs",
+    "descricao_do_servico", "valor", "iss_retido", "aliquota_simples",
 )
 
 # Aba lida da planilha: pelo nome, porque a aba ativa depende de onde o analista
@@ -56,6 +56,7 @@ class Invoice:
     service_state: str  # UF do município, usada para escolher o resultado exato
     service_code: str  # código de tributação nacional, ex.: 04.12.01
     municipal_code: str  # código complementar municipal, ex.: 04.12.01.001
+    nbs_code: str  # código NBS só com os dígitos, ex.: 123012200; vazio se a nota não tiver
     description: str
     amount: Decimal
     iss_withheld: bool  # "Sim"/"Não": há retenção do ISSQN pelo tomador/intermediário
@@ -185,6 +186,15 @@ def parse_city_state(value: object) -> tuple[str, str]:
     return city, state
 
 
+def parse_nbs_code(value: object) -> str:
+    # Aceita o código com ou sem pontos e devolve só os dígitos, que é como o portal
+    # o encontra. Confere o formato aqui para o erro aparecer antes de abrir o navegador
+    code = parse_text(value)
+    if code and not re.fullmatch(r"\d\.\d{4}\.\d{2}\.\d{2}|\d{9}", code):
+        raise ValueError(f"código NBS inválido: {value!r} (use o formato 1.2301.22.00 ou 123012200)")
+    return code.replace(".", "")
+
+
 def document_text(value: object) -> str:
     # Documento em célula numérica já perdeu os zeros à esquerda. Não completa com
     # zeros: 11 dígitos podem ser um CPF ou um CNPJ cortado, e errar emitiria uma
@@ -284,6 +294,7 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         service_state=service_state,
         service_code=field("codigo_tributacao_nacional"),
         municipal_code=field("codigo_complementar_municipal"),
+        nbs_code=field("codigo_nbs", parse_nbs_code, required=False),
         description=field("descricao_do_servico"),
         amount=field("valor", parse_two_decimals),
         iss_withheld=field("iss_retido", parse_yes_no),

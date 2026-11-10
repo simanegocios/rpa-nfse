@@ -24,7 +24,7 @@ NUMBER_FORMATS = {
 COLUMN_WIDTHS = {
     "cnpj_emissor": 20, "data_competencia": 16, "documento_tomador": 20, "nome_tomador": 40,
     "municipio_prestacao": 24, "codigo_tributacao_nacional": 26, "codigo_complementar_municipal": 30,
-    "descricao_do_servico": 60,
+    "codigo_nbs": 16, "descricao_do_servico": 60,
 }
 DROPDOWNS = {
     "info_ibs_cbs": '"Sim,Não"',
@@ -41,6 +41,7 @@ EXAMPLE_ROW = {
     "municipio_prestacao": "Rio de Janeiro/RJ",
     "codigo_tributacao_nacional": "04.12.01",
     "codigo_complementar_municipal": "04.12.01.001",
+    "codigo_nbs": "1.2301.22.00",
     "descricao_do_servico": "Descrição do serviço prestado no mês.",
     "valor": Decimal("259.71"),
     "iss_retido": "Não",

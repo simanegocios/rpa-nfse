@@ -169,6 +169,9 @@ def fill_service_step(page: Page, invoice: Invoice):
     select_chosen_by_text(page, "ServicoPrestado_CodigoComplementarMunicipal", invoice.municipal_code)
     # Imunidade, exportação ou não incidência: "Não"
     page.locator("#pnlServicoPrestado").get_by_text("Não", exact=True).click()
+    # Opcional: o portal encontra o código NBS só pelos dígitos, sem os pontos
+    if invoice.nbs_code:
+        select_chosen_by_text(page, "ServicoPrestado_CodigoNBS", invoice.nbs_code)
     page.locator("#ServicoPrestado_Descricao").fill(invoice.description)
     page.get_by_role("button", name="Avançar").click()
 
