@@ -246,7 +246,7 @@ def main():
     pending, emitted, suspects = emission_log.split_pending(invoices)
     for invoice, entry in emitted:
         print(f"Pulando (registrada como {entry['status']!r} em {entry['emitted_at']}): "
-              f"{invoice.taker_name} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}")
+              f"{invoice.taker_document} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}")
     if emitted:
         print(f"{len(emitted)} nota(s) já registrada(s) em {EMISSION_LOG_PATH}; {len(pending)} a emitir")
     if suspects:
@@ -254,7 +254,7 @@ def main():
         # municipal: quase sempre o código mudou na planilha de empresas e uma planilha
         # antiga rodou de novo. Emitir seria definitivo, então para antes do navegador
         for invoice, entry in suspects:
-            print(f"Possível duplicata: {invoice.taker_name or invoice.taker_document} | {invoice.competence_date} | "
+            print(f"Possível duplicata: {invoice.taker_document} | {invoice.competence_date} | "
                   f"R$ {format_decimal(invoice.amount)} | código {invoice.municipal_code}, mas o registro tem "
                   f"código {entry['municipal_code']} ({entry['status']!r} em {entry['emitted_at']})")
         raise SystemExit(
@@ -309,14 +309,14 @@ def main():
                     # O clique em emitir pode ter funcionado mesmo sem a mensagem de
                     # sucesso: registra como "a confirmar" para não emitir de novo
                     emission_log.record(invoice, STATUS_UNCONFIRMED)
-                    print(f"Não foi possível confirmar a emissão da nota de {invoice.taker_name}. Ela foi registrada "
+                    print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_document}. Ela foi registrada "
                           f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
                     raise
                 emission_log.record(invoice, STATUS_EMITTED)
                 try:
                     print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
                 except BaseException:
-                    print(f"A nota de {invoice.taker_name} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
+                    print(f"A nota para {invoice.taker_document} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
                     raise
 
             context.close()

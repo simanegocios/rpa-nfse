@@ -33,7 +33,7 @@ COLUMNS = {
     "emitted_at": "emitida_em", "status": "situacao", "issuer_cnpj": "cnpj_emissor",
     "competence_date": "data_competencia", "taker_document": "documento_tomador",
     "municipal_code": "codigo_complementar_municipal", "amount": "valor",
-    "taker_name": "nome_tomador", "description": "descricao_do_servico",
+    "description": "descricao_do_servico",
 }
 # Fora destas colunas tudo é Texto, para o Excel não cortar zeros à esquerda se a
 # pessoa redigitar um documento
@@ -41,11 +41,11 @@ NUMBER_FORMATS = {"emitted_at": "dd/mm/yyyy hh:mm:ss", "competence_date": "dd/mm
 TEXT_FORMAT = "@"
 COLUMN_WIDTHS = {
     "emitted_at": 20, "issuer_cnpj": 18, "competence_date": 16, "taker_document": 20,
-    "municipal_code": 30, "taker_name": 40, "description": 60,
+    "municipal_code": 30, "description": 60,
 }
 # Só estas colunas podem ficar vazias: as outras formam a identidade da nota, e
 # ignorar uma linha incompleta faria a nota ser emitida de novo
-OPTIONAL_COLUMNS = {"emitted_at", "status", "taker_name", "description"}
+OPTIONAL_COLUMNS = {"emitted_at", "status", "description"}
 
 
 def timestamp_text(value: object) -> str:
@@ -56,7 +56,7 @@ PARSERS = {
     "emitted_at": timestamp_text, "status": parse_text, "issuer_cnpj": document_text,
     "competence_date": parse_competence_date, "taker_document": document_text,
     "municipal_code": parse_text, "amount": parse_two_decimals,
-    "taker_name": parse_text, "description": parse_text,
+    "description": parse_text,
 }
 
 
@@ -207,7 +207,6 @@ class EmissionLog:
             "taker_document": invoice.taker_document,
             "municipal_code": invoice.municipal_code,
             "amount": invoice.amount,
-            "taker_name": invoice.taker_name,
             "description": invoice.description,
         }
         # A nota já foi emitida: desistir de gravar faria ela sair de novo na próxima
@@ -219,7 +218,7 @@ class EmissionLog:
                 return
             except PermissionError:
                 if not warned:
-                    print(f"NÃO INTERROMPA: a nota de {invoice.taker_name} já foi emitida, mas {self.path} está aberto "
+                    print(f"NÃO INTERROMPA: a nota para {invoice.taker_document} já foi emitida, mas {self.path} está aberto "
                           f"no Excel. Feche o arquivo para a nota ser registrada")
                     warned = True
                 time.sleep(RETRY_SECONDS)

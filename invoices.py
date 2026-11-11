@@ -23,18 +23,18 @@ STATES = {
 # Colunas obrigatórias no cabeçalho da planilha. A ordem é a do modelo: primeiro o que
 # muda a cada nota, depois os dados fixos do emissor. A leitura não depende da ordem
 COLUMNS = (
-    "cnpj_emissor", "documento_tomador", "nome_tomador", "data_competencia", "descricao_do_servico", "valor",
+    "cnpj_emissor", "documento_tomador", "data_competencia", "descricao_do_servico", "valor",
     "municipio_prestacao", "info_ibs_cbs", "regime_simples", "codigo_tributacao_nacional",
     "codigo_complementar_municipal", "codigo_nbs", "iss_retido", "aliquota_simples",
 )
 
 # Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
 # vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
-PER_INVOICE_COLUMNS = ("cnpj_emissor", "data_competencia", "documento_tomador", "nome_tomador", "valor")
+PER_INVOICE_COLUMNS = ("cnpj_emissor", "data_competencia", "documento_tomador", "valor")
 INHERITABLE_COLUMNS = tuple(column for column in COLUMNS if column not in PER_INVOICE_COLUMNS)
 COMPANY_COLUMNS = ("cnpj_emissor", *INHERITABLE_COLUMNS)
-# Colunas que podem ficar vazias: o nome o portal preenche, e nem toda nota tem NBS
-OPTIONAL_COLUMNS = ("nome_tomador", "codigo_nbs")
+# Colunas que podem ficar vazias: nem toda nota tem NBS
+OPTIONAL_COLUMNS = ("codigo_nbs",)
 # Vazio de propósito: com a planilha de empresas, a célula vazia herda o valor da
 # empresa, então "-" é o jeito de dizer "esta nota não tem NBS"
 EXPLICIT_EMPTY = "-"
@@ -65,7 +65,6 @@ class Invoice:
     ibs_cbs_info: bool  # "Sim"/"Não": preencher informações de IBS/CBS
     simples_regime: str  # 1, 2 ou 3 (value do <select> no portal)
     taker_document: str
-    taker_name: str
     service_city: str  # município de prestação, sem a UF (é o texto digitado na busca)
     service_state: str  # UF do município, usada para escolher o resultado exato
     service_code: str  # código de tributação nacional, ex.: 04.12.01
@@ -431,8 +430,6 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         ibs_cbs_info=value_of("info_ibs_cbs"),
         simples_regime=value_of("regime_simples"),
         taker_document=value_of("documento_tomador"),
-        # O portal preenche o nome a partir da busca do documento: na planilha é opcional
-        taker_name=value_of("nome_tomador"),
         service_city=service_city,
         service_state=service_state,
         service_code=value_of("codigo_tributacao_nacional"),

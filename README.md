@@ -74,12 +74,11 @@ Antes de abrir o navegador, o script confere a planilha inteira e para no primei
 - **Data de competência:** em um Excel com região diferente de português (Brasil), `03/11/2026` pode ser gravada como 11 de março, e o script não tem como detectar. Confira a competência na tela de revisão.
 - **Fórmulas:** são aceitas, mas salve o arquivo no Excel antes de rodar, para o valor calculado ficar gravado. Feche a planilha ao rodar se aparecer erro de acesso.
 - **Linhas ocultas ou filtradas:** são recusadas, para não emitir uma nota que não está à vista. Mostre a linha ou apague o conteúdo dela.
-- **Nome do tomador:** é opcional, porque o portal preenche o nome a partir do documento.
-- **`-` em vez de vazio:** nas colunas opcionais (`nome_tomador` e `codigo_nbs`), `-` quer dizer "não preencher". Com a planilha de empresas, é o jeito de dizer que uma nota não tem NBS mesmo que a empresa tenha.
+- **`-` em vez de vazio:** na coluna opcional `codigo_nbs`, `-` quer dizer "não preencher". Com a planilha de empresas, é o jeito de dizer que uma nota não tem NBS mesmo que a empresa tenha.
 
 ### Planilha de empresas (opcional)
 
-Para não repetir em toda nota os dados que quase não mudam, cadastre-os em `solicitacoes/empresas.xlsx`, a partir do modelo `solicitacoes/empresas.exemplo.xlsx`, e aponte o `COMPANIES_PATH` do `.env` para ela. A aba `Empresas` tem uma linha por `cnpj_emissor`, com as mesmas colunas da aba Notas, exceto `data_competencia`, `documento_tomador`, `nome_tomador` e `valor`.
+Para não repetir em toda nota os dados que quase não mudam, cadastre-os em `solicitacoes/empresas.xlsx`, a partir do modelo `solicitacoes/empresas.exemplo.xlsx`, e aponte o `COMPANIES_PATH` do `.env` para ela. A aba `Empresas` tem uma linha por `cnpj_emissor`, com as mesmas colunas da aba Notas, exceto `data_competencia`, `documento_tomador` e `valor`.
 
 - Na leitura, cada célula vazia da aba Notas é completada com o valor da empresa. Uma célula preenchida em Notas vence: é assim que se emite, de vez em quando, uma nota com outro código.
 - As colunas que vêm da empresa podem ser apagadas da aba Notas.
