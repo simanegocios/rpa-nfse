@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -20,17 +20,31 @@ STATES = {
     "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
 }
 
-# Colunas obrigatórias no cabeçalho da planilha, na ordem da tela do portal
+# Colunas obrigatórias no cabeçalho da planilha. A ordem é a do modelo: primeiro o que
+# muda a cada nota, depois os dados fixos do emissor. A leitura não depende da ordem
 COLUMNS = (
-    "cnpj_emissor", "data_competencia", "info_ibs_cbs", "regime_simples", "documento_tomador",
-    "nome_tomador", "municipio_prestacao", "codigo_tributacao_nacional", "codigo_complementar_municipal", "codigo_nbs",
-    "descricao_do_servico", "valor", "iss_retido", "aliquota_simples",
+    "cnpj_emissor", "documento_tomador", "nome_tomador", "data_competencia", "descricao_do_servico", "valor",
+    "municipio_prestacao", "info_ibs_cbs", "regime_simples", "codigo_tributacao_nacional",
+    "codigo_complementar_municipal", "codigo_nbs", "iss_retido", "aliquota_simples",
 )
+
+# Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
+# vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
+PER_INVOICE_COLUMNS = ("cnpj_emissor", "data_competencia", "documento_tomador", "nome_tomador", "valor")
+INHERITABLE_COLUMNS = tuple(column for column in COLUMNS if column not in PER_INVOICE_COLUMNS)
+COMPANY_COLUMNS = ("cnpj_emissor", *INHERITABLE_COLUMNS)
+# Colunas que podem ficar vazias: o nome o portal preenche, e nem toda nota tem NBS
+OPTIONAL_COLUMNS = ("nome_tomador", "codigo_nbs")
+# Vazio de propósito: com a planilha de empresas, a célula vazia herda o valor da
+# empresa, então "-" é o jeito de dizer "esta nota não tem NBS"
+EXPLICIT_EMPTY = "-"
 
 # Aba lida da planilha: pelo nome, porque a aba ativa depende de onde o analista
 # parou ao salvar e a primeira muda se ele reordenar as abas
 SHEET_NAME = "Notas"
-TEMPLATE_PATH = "solicitacoes/nfse-a-emitir.exemplo.xlsx"
+TEMPLATE_PATH = "solicitacoes/notas.exemplo.xlsx"
+COMPANIES_SHEET_NAME = "Empresas"
+COMPANIES_TEMPLATE_PATH = "solicitacoes/empresas.exemplo.xlsx"
 
 CENTS = Decimal("0.01")
 # Diferença tratada como ruído de ponto flutuante do Excel (259.70999999 = 259,71).
@@ -61,6 +75,8 @@ class Invoice:
     amount: Decimal
     iss_withheld: bool  # "Sim"/"Não": há retenção do ISSQN pelo tomador/intermediário
     simples_rate: Decimal  # alíquota do Simples Nacional em %, ex.: 8,79
+    # Algum campo veio da planilha de empresas (só para o resumo; fora da comparação)
+    from_companies: bool = field(default=False, compare=False)
 
 
 # O Excel não converte o que já está na célula ao mudar o formato para Texto: o valor
@@ -251,8 +267,11 @@ def is_percent_format(cell: Cell) -> bool:
     return "%" in re.sub(r'"[^"]*"|\\.', "", cell.number_format)
 
 
-def read_cell(cell: Cell, formula_cell: Cell, required: bool) -> object:
-    # Regras comuns a todas as colunas, antes do parser específico
+def read_cell(cell: Cell, formula_cell: Cell, required: bool, allow_dash: bool | None = None) -> object:
+    # Regras comuns a todas as colunas, antes do parser específico. allow_dash diz se
+    # "-" vale como vazio; por padrão, só em campo opcional
+    if allow_dash is None:
+        allow_dash = not required
     if cell.data_type == "e":
         raise ValueError(f"a célula tem o erro {cell.value} do Excel: corrija a fórmula")
     if cell.value is None and formula_cell.data_type == "f":
@@ -260,6 +279,10 @@ def read_cell(cell: Cell, formula_cell: Cell, required: bool) -> object:
         raise ValueError("a fórmula não tem valor calculado: abra o arquivo no Excel e salve")
     if isinstance(cell.value, bool):  # testado antes de número porque bool é int em Python
         raise ValueError(f"a célula tem o valor lógico {cell.value}: digite o conteúdo da coluna")
+    if isinstance(cell.value, str) and cell.value.strip() == EXPLICIT_EMPTY:
+        if not allow_dash:
+            raise ValueError(f'"{EXPLICIT_EMPTY}" só vale nas colunas opcionais ({", ".join(OPTIONAL_COLUMNS)}): preencha a célula')
+        return ""
     if cell.value is None or (isinstance(cell.value, str) and not cell.value.strip()):
         if required:
             raise ValueError("a célula está vazia")
@@ -267,39 +290,161 @@ def read_cell(cell: Cell, formula_cell: Cell, required: bool) -> object:
     return cell.value
 
 
-def read_field(cell: Cell, formula_cell: Cell, column: str, parser: Callable[[object], object], required: bool = True):
+def read_field(cell: Cell, formula_cell: Cell, column: str, parser: Callable[[object], object], required: bool = True,
+               source: str = "", allow_dash: bool | None = None):
     # Aplica o parser na célula e, em caso de erro, informa a linha e a coluna
+    # (source identifica a planilha quando não é a de notas)
     try:
-        return parser(read_cell(cell, formula_cell, required))
+        return parser(read_cell(cell, formula_cell, required, allow_dash))
     except ValueError as error:
-        raise InvoiceReadError(f"Linha {cell.row}, coluna {cell.column_letter} ({column}): {error}") from error
+        raise InvoiceReadError(f"{source}Linha {cell.row}, coluna {cell.column_letter} ({column}): {error}") from error
 
 
-def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int]) -> Invoice:
-    def field(column: str, parser: Callable[[object], object] = parse_text, required: bool = True):
-        index = header[column]
-        return read_field(row[index], formula_row[index], column, parser, required)
+# Parser de cada coluna; as que não estão aqui são texto livre
+PARSERS: dict[str, Callable[[object], object]] = {
+    "cnpj_emissor": parse_cnpj,
+    "data_competencia": parse_competence_date,
+    "info_ibs_cbs": parse_yes_no,
+    "regime_simples": parse_simples_regime,
+    "documento_tomador": parse_taker_document,
+    "municipio_prestacao": parse_city_state,
+    "codigo_nbs": parse_nbs_code,
+    "valor": parse_two_decimals,
+    "iss_retido": parse_yes_no,
+}
 
-    rate_cell = row[header["aliquota_simples"]]
-    service_city, service_state = field("municipio_prestacao", parse_city_state)
-    return Invoice(
-        issuer_cnpj=field("cnpj_emissor", parse_cnpj),
-        competence_date=field("data_competencia", parse_competence_date),
-        ibs_cbs_info=field("info_ibs_cbs", parse_yes_no),
-        simples_regime=field("regime_simples", parse_simples_regime),
-        taker_document=field("documento_tomador", parse_taker_document),
+
+def column_parser(column: str, cell: Cell) -> Callable[[object], object]:
+    # A alíquota depende do formato da célula de onde veio (com % o Excel guarda a fração)
+    if column == "aliquota_simples":
+        return lambda value: parse_simples_rate(value, is_percent_format(cell))
+    return PARSERS.get(column, parse_text)
+
+
+def is_empty_cell(cell: Cell, formula_cell: Cell) -> bool:
+    # Vazia de verdade. Fórmula sem valor salvo também é lida como vazia, mas não pode
+    # herdar o valor da empresa: read_cell a recusa
+    if formula_cell.data_type == "f":
+        return False
+    return cell.value is None or (isinstance(cell.value, str) and not cell.value.strip())
+
+
+def check_visible_row(sheet: Worksheet, row: tuple[Cell, ...], header: dict[str, int], source: str = ""):
+    line = row[0].row
+    # Linha oculta ou filtrada é recusada para não usar dados que a pessoa não está vendo
+    if sheet.row_dimensions[line].hidden:
+        raise InvoiceReadError(f"{source}Linha {line}: a linha está oculta ou filtrada; mostre a linha ou apague o conteúdo dela")
+    named_columns = set(header.values())
+    for index, cell in enumerate(row):
+        if index not in named_columns and cell.value is not None and str(cell.value).strip():
+            raise InvoiceReadError(f"{source}Linha {line}, coluna {cell.column_letter}: há um valor em coluna sem cabeçalho")
+
+
+class Companies:
+    # Dados fixos de cada emissor (aba Empresas), que completam as células vazias da
+    # aba Notas. Só a coluna de CNPJ é conferida em todas as linhas, porque é a chave;
+    # o resto só nas empresas que aparecem nas notas, para um erro numa empresa que
+    # não está sendo usada não bloquear a execução
+    def __init__(self, path: str):
+        self.path = path
+        self.source = f"{path}: "
+        self.sheet, formula_sheet = read_sheets(path, COMPANIES_SHEET_NAME, "COMPANIES_PATH", COMPANIES_TEMPLATE_PATH)
+        try:
+            self.header = read_header(self.sheet, COMPANY_COLUMNS, COMPANIES_TEMPLATE_PATH)
+        except InvoiceReadError as error:
+            raise InvoiceReadError(f"{self.source}{error}") from error
+        self.rows: dict[str, tuple[tuple[Cell, ...], tuple[Cell, ...]]] = {}
+        self.checked: set[str] = set()
+        index = self.header["cnpj_emissor"]
+        for row, formula_row in data_rows(self.sheet, formula_sheet):
+            cnpj = read_field(row[index], formula_row[index], "cnpj_emissor", parse_cnpj, source=self.source)
+            if cnpj in self.rows:
+                raise InvoiceReadError(
+                    f"{self.source}Linha {row[0].row}: o CNPJ {cnpj} já está na linha {self.line(cnpj)}; deixe uma linha por empresa")
+            self.rows[cnpj] = (row, formula_row)
+
+    def line(self, cnpj: str) -> int:
+        return self.rows[cnpj][0][0].row
+
+    def cells(self, cnpj: str, column: str) -> tuple[Cell, Cell] | None:
+        # Células da empresa nesta coluna, ou None se o CNPJ não está cadastrado
+        if cnpj not in self.rows:
+            return None
+        self.check(cnpj)
+        row, formula_row = self.rows[cnpj]
+        index = self.header[column]
+        return row[index], formula_row[index]
+
+    def check(self, cnpj: str):
+        # Confere a linha inteira de uma empresa usada nas notas, mesmo os campos que a
+        # nota sobrescreve, para o resultado não depender do que está preenchido na aba
+        # Notas. Célula vazia é aceita aqui: se faltar o valor, o erro sai na nota que
+        # precisava dele
+        if cnpj not in self.rows or cnpj in self.checked:
+            return
+        row, formula_row = self.rows[cnpj]
+        check_visible_row(self.sheet, row, self.header, self.source)
+        for column in INHERITABLE_COLUMNS:
+            index = self.header[column]
+            if not is_empty_cell(row[index], formula_row[index]):
+                read_field(row[index], formula_row[index], column, column_parser(column, row[index]), required=False,
+                           source=self.source, allow_dash=column in OPTIONAL_COLUMNS)
+        self.checked.add(cnpj)
+
+
+def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int], companies: Companies | None = None) -> Invoice:
+    from_companies = False
+
+    def value_of(column: str):
+        nonlocal from_companies
+        required = column not in OPTIONAL_COLUMNS
+        index = header.get(column)
+        cells = None if index is None else (row[index], formula_row[index])
+        # A aba Notas vence; a célula vazia (sem "-") herda o valor da empresa
+        if companies is None or column not in INHERITABLE_COLUMNS or (cells and not is_empty_cell(*cells)):
+            return read_field(*cells, column, column_parser(column, cells[0]), required)
+        company_cells = companies.cells(issuer_cnpj, column)
+        if company_cells and not is_empty_cell(*company_cells):
+            from_companies = True
+            return read_field(*company_cells, column, column_parser(column, company_cells[0]), required, source=companies.source)
+        if not required:
+            return ""
+        # Vazio nas duas planilhas: o erro aponta a célula da nota e diz por que não herdou
+        if cells:
+            position = f"Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): a célula está vazia"
+        else:
+            position = f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}"
+        if company_cells is None:
+            reason = f"e o CNPJ {issuer_cnpj} não está em {companies.path}"
+        else:
+            reason = f"e está vazia também em {companies.path} (linha {companies.line(issuer_cnpj)})"
+        raise InvoiceReadError(f"{position} {reason}")
+
+    # O CNPJ vem primeiro: é ele que escolhe a linha da empresa
+    issuer_cnpj = value_of("cnpj_emissor")
+    if companies:
+        companies.check(issuer_cnpj)
+    service_city, service_state = value_of("municipio_prestacao")
+    invoice = Invoice(
+        issuer_cnpj=issuer_cnpj,
+        competence_date=value_of("data_competencia"),
+        ibs_cbs_info=value_of("info_ibs_cbs"),
+        simples_regime=value_of("regime_simples"),
+        taker_document=value_of("documento_tomador"),
         # O portal preenche o nome a partir da busca do documento: na planilha é opcional
-        taker_name=field("nome_tomador", required=False),
+        taker_name=value_of("nome_tomador"),
         service_city=service_city,
         service_state=service_state,
-        service_code=field("codigo_tributacao_nacional"),
-        municipal_code=field("codigo_complementar_municipal"),
-        nbs_code=field("codigo_nbs", parse_nbs_code, required=False),
-        description=field("descricao_do_servico"),
-        amount=field("valor", parse_two_decimals),
-        iss_withheld=field("iss_retido", parse_yes_no),
-        simples_rate=field("aliquota_simples", lambda value: parse_simples_rate(value, is_percent_format(rate_cell))),
+        service_code=value_of("codigo_tributacao_nacional"),
+        municipal_code=value_of("codigo_complementar_municipal"),
+        nbs_code=value_of("codigo_nbs"),
+        description=value_of("descricao_do_servico"),
+        amount=value_of("valor"),
+        iss_withheld=value_of("iss_retido"),
+        simples_rate=value_of("aliquota_simples"),
     )
+    invoice.from_companies = from_companies
+    return invoice
 
 
 def is_blank(row: tuple[Cell, ...], formula_row: tuple[Cell, ...]) -> bool:
@@ -309,7 +454,7 @@ def is_blank(row: tuple[Cell, ...], formula_row: tuple[Cell, ...]) -> bool:
     return not has_value and not any(cell.data_type == "f" for cell in formula_row)
 
 
-def read_header(sheet: Worksheet) -> dict[str, int]:
+def read_header(sheet: Worksheet, required: tuple[str, ...] = COLUMNS, template: str = TEMPLATE_PATH) -> dict[str, int]:
     # Devolve a posição de cada coluna, sem depender da ordem na planilha
     header: dict[str, int] = {}
     for index, cell in enumerate(sheet[1]):
@@ -318,46 +463,48 @@ def read_header(sheet: Worksheet) -> dict[str, int]:
             raise InvoiceReadError(f"Linha 1 (cabeçalho), coluna {cell.column_letter}: a coluna {name} está repetida")
         if name:
             header[name] = index
-    missing = [column for column in COLUMNS if column not in header]
+    missing = [column for column in required if column not in header]
     if missing:
-        raise InvoiceReadError(f"Linha 1 (cabeçalho): faltam as colunas {', '.join(missing)} (use o modelo {TEMPLATE_PATH})")
+        raise InvoiceReadError(f"Linha 1 (cabeçalho): faltam as colunas {', '.join(missing)} (use o modelo {template})")
     return header
 
 
-def open_workbook(path: str, data_only: bool):
+def open_workbook(path: str, data_only: bool, env_var: str = "INVOICES_PATH"):
     try:
         return load_workbook(path, data_only=data_only)
     except FileNotFoundError:
-        raise InvoiceReadError(f"{path}: planilha não encontrada (confira o INVOICES_PATH no .env)") from None
+        raise InvoiceReadError(f"{path}: planilha não encontrada (confira o {env_var} no .env)") from None
     except PermissionError:
         raise InvoiceReadError(f"{path}: não foi possível abrir a planilha: feche o arquivo no Excel e rode de novo") from None
     except (BadZipFile, InvalidFileException, KeyError):
         raise InvoiceReadError(f"{path}: o arquivo não é um .xlsx válido (pode ser um .csv renomeado ou uma planilha protegida por senha)") from None
 
 
-def load_invoices(path: str) -> list[Invoice]:
+def read_sheets(path: str, sheet_name: str, env_var: str, template: str) -> tuple[Worksheet, Worksheet]:
+    # Abre a aba duas vezes: data_only=True traz o valor calculado das fórmulas, mas não
+    # diferencia fórmula sem valor salvo de célula vazia; a leitura com as fórmulas resolve isso
     if Path(path).suffix.lower() != ".xlsx":
-        raise InvoiceReadError(f"{path}: o formato {Path(path).suffix or 'sem extensão'} não é aceito; salve a planilha como .xlsx a partir do modelo {TEMPLATE_PATH}")
-    # data_only=True traz o valor calculado das fórmulas, mas não diferencia fórmula sem
-    # valor salvo de célula vazia; a segunda leitura, com as fórmulas, resolve isso
-    workbook = open_workbook(path, data_only=True)
-    if SHEET_NAME not in workbook.sheetnames:
-        raise InvoiceReadError(f"{path}: a aba {SHEET_NAME} não existe (abas encontradas: {', '.join(workbook.sheetnames)})")
-    sheet = workbook[SHEET_NAME]
-    formula_sheet = open_workbook(path, data_only=False)[SHEET_NAME]
-    header = read_header(sheet)
-    named_columns = set(header.values())
+        raise InvoiceReadError(f"{path}: o formato {Path(path).suffix or 'sem extensão'} não é aceito; salve a planilha como .xlsx a partir do modelo {template}")
+    workbook = open_workbook(path, data_only=True, env_var=env_var)
+    if sheet_name not in workbook.sheetnames:
+        raise InvoiceReadError(f"{path}: a aba {sheet_name} não existe (abas encontradas: {', '.join(workbook.sheetnames)})")
+    return workbook[sheet_name], open_workbook(path, data_only=False, env_var=env_var)[sheet_name]
 
-    invoices = []
+
+def data_rows(sheet: Worksheet, formula_sheet: Worksheet):
+    # Linhas com conteúdo, a partir da segunda (a primeira é o cabeçalho)
     for row, formula_row in zip(sheet.iter_rows(min_row=2), formula_sheet.iter_rows(min_row=2)):
-        if is_blank(row, formula_row):
-            continue
-        line = row[0].row
-        # Linha oculta ou filtrada é recusada para não emitir uma nota que a pessoa não está vendo
-        if sheet.row_dimensions[line].hidden:
-            raise InvoiceReadError(f"Linha {line}: a linha está oculta ou filtrada; mostre a linha ou apague o conteúdo dela")
-        for index, cell in enumerate(row):
-            if index not in named_columns and cell.value is not None and str(cell.value).strip():
-                raise InvoiceReadError(f"Linha {line}, coluna {cell.column_letter}: há um valor em coluna sem cabeçalho")
-        invoices.append(parse_row(row, formula_row, header))
+        if not is_blank(row, formula_row):
+            yield row, formula_row
+
+
+def load_invoices(path: str, companies_path: str | None = None) -> list[Invoice]:
+    # Com a planilha de empresas, as colunas herdáveis podem faltar na aba Notas
+    companies = Companies(companies_path) if companies_path else None
+    sheet, formula_sheet = read_sheets(path, SHEET_NAME, "INVOICES_PATH", TEMPLATE_PATH)
+    header = read_header(sheet, PER_INVOICE_COLUMNS if companies else COLUMNS)
+    invoices = []
+    for row, formula_row in data_rows(sheet, formula_sheet):
+        check_visible_row(sheet, row, header)
+        invoices.append(parse_row(row, formula_row, header, companies))
     return invoices

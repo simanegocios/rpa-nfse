@@ -76,6 +76,15 @@ def invoice_identity(invoice: Invoice) -> tuple:
     return identity(invoice.issuer_cnpj, invoice.competence_date, invoice.taker_document, invoice.municipal_code, invoice.amount)
 
 
+def without_municipal_code(key: tuple) -> tuple:
+    # Identidade sem o código municipal (4º item), para achar possíveis duplicatas
+    return key[:3] + key[4:]
+
+
+# Nota da planilha com a linha do registro que corresponde a ela
+Entry = tuple[Invoice, dict[str, object]]
+
+
 def read_positions(sheet: Worksheet) -> dict[str, int]:
     # Atributo -> índice da coluna, sem depender da ordem: a pessoa pode reorganizar o registro no Excel
     found = {str(cell.value).strip(): index for index, cell in enumerate(sheet[1]) if cell.value is not None}
@@ -162,8 +171,9 @@ class EmissionLog:
         except PermissionError:
             raise InvoiceReadError(f"{self.path}: não é possível gravar no registro: feche o arquivo no Excel e rode de novo") from None
 
-    def split_pending(self, invoices: list[Invoice]) -> tuple[list[Invoice], list[tuple[Invoice, dict[str, object]]]]:
-        # Separa as notas da planilha em pendentes e já registradas (com a linha do registro)
+    def split_pending(self, invoices: list[Invoice]) -> tuple[list[Invoice], list[Entry], list[Entry]]:
+        # Separa as notas da planilha em pendentes e já registradas (com a linha do
+        # registro). Devolve também as pendentes que parecem duplicatas
         available = {key: list(rows) for key, rows in self.entries.items()}
         pending, emitted = [], []
         for invoice in invoices:
@@ -172,7 +182,21 @@ class EmissionLog:
                 emitted.append((invoice, rows.pop(0)))
             else:
                 pending.append(invoice)
-        return pending, emitted
+
+        # Possível duplicata: a nota bate com uma linha não usada do registro em tudo
+        # menos o código municipal. Acontece quando o código muda na planilha de
+        # empresas e uma planilha de notas antiga roda de novo. Só as linhas que
+        # sobraram contam, para duas notas legítimas que só diferem no serviço
+        # (uma emitida, outra pendente) não serem confundidas
+        leftovers: dict[tuple, list[dict[str, object]]] = defaultdict(list)
+        for key, rows in available.items():
+            leftovers[without_municipal_code(key)].extend(rows)
+        suspects = []
+        for invoice in pending:
+            rows = leftovers.get(without_municipal_code(invoice_identity(invoice)))
+            if rows:
+                suspects.append((invoice, rows.pop(0)))
+        return pending, emitted, suspects
 
     def record(self, invoice: Invoice, status: str):
         row = {

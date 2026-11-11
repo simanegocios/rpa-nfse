@@ -7,7 +7,9 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from invoices import COLUMNS, SHEET_NAME, TEMPLATE_PATH
+from invoices import (
+    COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, SHEET_NAME, TEMPLATE_PATH,
+)
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
 LAST_ROW = 1000
@@ -47,17 +49,19 @@ EXAMPLE_ROW = {
     "iss_retido": "Não",
     "aliquota_simples": Decimal("8.39"),
 }
+# Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota
+COMPANY_EXAMPLE_ROW = {column: EXAMPLE_ROW[column] for column in COMPANY_COLUMNS}
 
 
-def write_workbook(rows: list[dict[str, object]], path: Path):
-    # Grava a planilha no formato lido por load_invoices, com os formatos e as
-    # listas suspensas já aplicados nas linhas livres
+def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = SHEET_NAME, columns: tuple[str, ...] = COLUMNS):
+    # Grava a planilha no formato lido por load_invoices (aba Notas ou Empresas),
+    # com os formatos e as listas suspensas já aplicados nas linhas livres
     workbook = Workbook()
     sheet = workbook.active
-    sheet.title = SHEET_NAME
+    sheet.title = sheet_name
     sheet.freeze_panes = "A2"
 
-    for index, column in enumerate(COLUMNS, start=1):
+    for index, column in enumerate(columns, start=1):
         letter = get_column_letter(index)
         sheet.cell(row=1, column=index, value=column).font = Font(bold=True)
         sheet.column_dimensions[letter].width = COLUMN_WIDTHS.get(column, 14)
@@ -73,11 +77,13 @@ def write_workbook(rows: list[dict[str, object]], path: Path):
             validation.add(f"{letter}2:{letter}{LAST_ROW}")
 
     for line, row in enumerate(rows, start=2):
-        for index, column in enumerate(COLUMNS, start=1):
+        for index, column in enumerate(columns, start=1):
             sheet.cell(row=line, column=index).value = row.get(column)
     workbook.save(path)
 
 
 if __name__ == "__main__":
     write_workbook([EXAMPLE_ROW], Path(TEMPLATE_PATH))
-    print("Modelo gerado em", TEMPLATE_PATH)
+    print("Modelo de notas gerado em", TEMPLATE_PATH)
+    write_workbook([COMPANY_EXAMPLE_ROW], Path(COMPANIES_TEMPLATE_PATH), COMPANIES_SHEET_NAME, COMPANY_COLUMNS)
+    print("Modelo de empresas gerado em", COMPANIES_TEMPLATE_PATH)

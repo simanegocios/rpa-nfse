@@ -24,7 +24,7 @@ Copy-Item .env.example .env
 
 4. Cadastre os certificados: coloque os `.pfx` em `certificados/` e crie o `certificados/certificados.json` a partir de `certificados/certificados.exemplo.json`, com o CNPJ, o arquivo e a senha de cada empresa. Veja [Cadastrando Certificados](#cadastrando-certificados).
 
-5. Coloque a planilha de notas em `solicitacoes/`, em `.xlsx`, feita a partir do modelo `solicitacoes/nfse-a-emitir.exemplo.xlsx`. Veja [Preenchendo a planilha](#preenchendo-a-planilha).
+5. Coloque a planilha de notas em `solicitacoes/`, em `.xlsx`, feita a partir do modelo `solicitacoes/notas.exemplo.xlsx`. Veja [Preenchendo a planilha](#preenchendo-a-planilha).
 
 6. Rode o RPA:
 ```powershell
@@ -62,7 +62,7 @@ O RPA funciona no Windows 10 e no 11, mas o Windows precisa ser **64 bits**, por
 
 ### Preenchendo a planilha
 
-O RPA só lê `.xlsx`, na aba `Notas`. Faça uma cópia de `solicitacoes/nfse-a-emitir.exemplo.xlsx`, troque a linha de exemplo pelas notas e aponte o `INVOICES_PATH` do `.env` para a cópia. O modelo já traz as colunas de documento e de código formatadas como texto e listas suspensas para Sim/Não e para o regime. Para recriá-lo, rode `.venv\Scripts\python.exe build_invoice_template.py`.
+O RPA só lê `.xlsx`, na aba `Notas`. Faça uma cópia de `solicitacoes/notas.exemplo.xlsx`, troque a linha de exemplo pelas notas e aponte o `INVOICES_PATH` do `.env` para a cópia. O modelo já traz as colunas de documento e de código formatadas como texto e listas suspensas para Sim/Não e para o regime. Para recriá-lo, rode `.venv\Scripts\python.exe build_templates.py`.
 
 Antes de abrir o navegador, o script confere a planilha inteira e para no primeiro erro, informando a linha e a coluna.
 
@@ -75,12 +75,24 @@ Antes de abrir o navegador, o script confere a planilha inteira e para no primei
 - **Fórmulas:** são aceitas, mas salve o arquivo no Excel antes de rodar, para o valor calculado ficar gravado. Feche a planilha ao rodar se aparecer erro de acesso.
 - **Linhas ocultas ou filtradas:** são recusadas, para não emitir uma nota que não está à vista. Mostre a linha ou apague o conteúdo dela.
 - **Nome do tomador:** é opcional, porque o portal preenche o nome a partir do documento.
+- **`-` em vez de vazio:** nas colunas opcionais (`nome_tomador` e `codigo_nbs`), `-` quer dizer "não preencher". Com a planilha de empresas, é o jeito de dizer que uma nota não tem NBS mesmo que a empresa tenha.
+
+### Planilha de empresas (opcional)
+
+Para não repetir em toda nota os dados que quase não mudam, cadastre-os em `solicitacoes/empresas.xlsx`, a partir do modelo `solicitacoes/empresas.exemplo.xlsx`, e aponte o `COMPANIES_PATH` do `.env` para ela. A aba `Empresas` tem uma linha por `cnpj_emissor`, com as mesmas colunas da aba Notas, exceto `data_competencia`, `documento_tomador`, `nome_tomador` e `valor`.
+
+- Na leitura, cada célula vazia da aba Notas é completada com o valor da empresa. Uma célula preenchida em Notas vence: é assim que se emite, de vez em quando, uma nota com outro código.
+- As colunas que vêm da empresa podem ser apagadas da aba Notas.
+- A planilha de empresas segue as mesmas regras da de notas (texto, alíquota, fórmulas, linhas ocultas). Só as empresas que aparecem nas notas são conferidas, mas a coluna `cnpj_emissor` precisa estar certa em todas as linhas, e cada CNPJ só pode aparecer uma vez.
+- **Atualize a alíquota do Simples todo mês.** Ela depende da receita dos últimos 12 meses. O script mostra a alíquota de cada emissor antes de abrir o navegador: confira.
+- Se o código complementar municipal mudar na planilha de empresas, não rode de novo uma planilha de notas antiga sem conferir. O script para quando uma nota bate com uma já registrada em tudo menos nesse código.
 
 ### Registro das notas emitidas
 
 Cada nota emitida é gravada em `notas-emitidas/registro-de-nfse-emitidas-producao.xlsx` (ou `registro-de-nfse-emitidas-homologacao.xlsx`) logo depois da emissão. Ao rodar uma planilha de novo, as notas que já estão no registro são puladas, então uma execução interrompida pode ser retomada com a mesma planilha sem gerar duplicatas.
 
-- A nota é reconhecida por emissor, competência, tomador, código municipal e valor. Corrigir a descrição não faz a nota ser emitida de novo.
+- A nota é reconhecida por emissor, competência, tomador, código municipal e valor. Corrigir a descrição não faz a nota ser emitida de novo, nem mover um valor da aba Notas para a planilha de empresas.
+- Se uma nota bate com o registro em tudo menos no código municipal, o script para antes de abrir o navegador e lista as notas. Confira no portal: se a nota já saiu, corrija o código; se é outra nota, apague ou ajuste a linha do registro.
 - Uma nota com situação `a confirmar` teve o clique em emitir, mas o portal não confirmou o sucesso. Confira no portal: se ela não foi emitida, apague a linha do registro e rode de novo.
 - Para emitir de propósito uma nota que já está no registro, apague a linha correspondente.
 - Feche o registro no Excel antes de rodar. Se ele for aberto durante a execução, o script espera o arquivo ser fechado para gravar a nota.
