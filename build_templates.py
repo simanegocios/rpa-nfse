@@ -9,7 +9,11 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from invoices import (
     COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, SHEET_NAME, TEMPLATE_PATH,
+    WORK_SITE_COLUMNS,
 )
+
+# O modelo de notas traz as colunas da obra no fim; ficam vazias nas notas sem obra
+INVOICE_COLUMNS = (*COLUMNS, *WORK_SITE_COLUMNS)
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
 LAST_ROW = 1000
@@ -27,6 +31,8 @@ COLUMN_WIDTHS = {
     "cnpj_emissor": 20, "data_competencia": 18, "documento_tomador": 20,
     "municipio_prestacao": 24, "codigo_tributacao_nacional": 26, "codigo_complementar_municipal": 30,
     "codigo_nbs": 16, "descricao_do_servico": 60,
+    "obra_cep": 12, "obra_numero": 12, "obra_complemento": 20, "obra_bairro": 24, "obra_logradouro": 36,
+    "obra_inscricao_imobiliaria": 26,
 }
 DROPDOWNS = {
     "info_ibs_cbs": '"Sim,Não"',
@@ -52,7 +58,7 @@ EXAMPLE_ROW = {
 COMPANY_EXAMPLE_ROW = {column: EXAMPLE_ROW[column] for column in COMPANY_COLUMNS}
 
 
-def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = SHEET_NAME, columns: tuple[str, ...] = COLUMNS):
+def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = SHEET_NAME, columns: tuple[str, ...] = INVOICE_COLUMNS):
     # Grava a planilha no formato lido por load_invoices (aba Notas ou Empresas),
     # com os formatos e as listas suspensas já aplicados nas linhas livres
     workbook = Workbook()

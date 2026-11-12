@@ -7,6 +7,7 @@ from typing import Callable
 
 from dotenv import load_dotenv
 from playwright.sync_api import Browser, Locator, Page, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
@@ -175,7 +176,47 @@ def fill_service_step(page: Page, invoice: Invoice):
     if invoice.nbs_code:
         select_chosen_by_text(page, "ServicoPrestado_CodigoNBS", invoice.nbs_code)
     page.locator("#ServicoPrestado_Descricao").fill(invoice.description)
+    fill_work_site(page, invoice)
     page.get_by_role("button", name="Avançar").click()
+
+
+def fill_work_site(page: Page, invoice: Invoice):
+    # Seção "Informações para Obra": só aparece com os códigos de tributação de obra
+    # (item 07 e alguns dos itens 14 e 99). Sem obra na planilha, a seção fica como
+    # está: se o código a exigir, o portal acusa ao avançar
+    work_site = invoice.work_site
+    if work_site is None:
+        return
+    panel = page.locator("#pnlObraInformada")
+    try:
+        # A seção é mostrada pelo portal depois da escolha do código; dá um tempo curto
+        panel.wait_for(state="visible", timeout=5_000)
+    except PlaywrightTimeoutError:
+        # Informar obra num código que não a aceita é rejeitado pelo Ambiente Nacional (E0372)
+        raise ValueError(f"Nota para {invoice.taker_document}: a planilha tem endereço de obra, mas o código "
+                         f"{invoice.service_code} não libera a seção \"Informações para Obra\" no portal")
+    panel.get_by_text("Endereço no Brasil", exact=True).click()
+    # O portal busca o CEP ao sair do campo e preenche município, bairro e logradouro
+    page.locator("#Obra_CEP").fill(work_site.postal_code)
+    page.locator("#Obra_CEP").press("Tab")
+    try:
+        page.wait_for_function("() => document.querySelector('#Obra_NomeMunicipio').value !== ''", timeout=15_000)
+    except PlaywrightTimeoutError:
+        raise ValueError(f"Nota para {invoice.taker_document}: o portal não encontrou o CEP da obra "
+                         f"{work_site.postal_code}; confira a coluna obra_cep") from None
+    if work_site.street:
+        # Planilha vence o CEP (bairro e logradouro sempre vêm juntos, ver parse_work_site)
+        page.locator("#Obra_Bairro").fill(work_site.district)
+        page.locator("#Obra_Logradouro").fill(work_site.street)
+    elif not page.locator("#Obra_Bairro").input_value() or not page.locator("#Obra_Logradouro").input_value():
+        # CEP genérico (um só para a cidade toda) não traz bairro nem logradouro
+        raise ValueError(f"Nota para {invoice.taker_document}: o CEP {work_site.postal_code} não trouxe bairro e "
+                         f"logradouro; preencha obra_bairro e obra_logradouro na planilha")
+    page.locator("#Obra_Numero").fill(work_site.number)
+    if work_site.complement:
+        page.locator("#Obra_Complemento").fill(work_site.complement)
+    if work_site.property_registration:
+        page.locator("#Obra_InscricaoImobiliaria").fill(work_site.property_registration)
 
 
 def fill_values_step(page: Page, invoice: Invoice):
@@ -245,8 +286,9 @@ def main():
     emission_log = EmissionLog(EMISSION_LOG_PATH)
     pending, emitted, suspects = emission_log.split_pending(invoices)
     for invoice, entry in emitted:
+        work_site = f" | obra {invoice.work_site.key()}" if invoice.work_site else ""
         print(f"Pulando (registrada como {entry['status']!r} em {entry['emitted_at']}): "
-              f"{invoice.taker_document} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}")
+              f"{invoice.taker_document} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}{work_site}")
     if emitted:
         print(f"{len(emitted)} nota(s) já registrada(s) em {EMISSION_LOG_PATH}; {len(pending)} a emitir")
     if suspects:
