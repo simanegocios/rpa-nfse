@@ -23,8 +23,8 @@ STATES = {
 # Colunas obrigatórias no cabeçalho da planilha. A ordem é a do modelo: primeiro o que
 # muda a cada nota, depois os dados fixos do emissor. A leitura não depende da ordem
 COLUMNS = (
-    "cnpj_emissor", "documento_tomador", "data_competencia", "descricao_do_servico", "valor",
-    "municipio_prestacao", "info_ibs_cbs", "regime_simples", "codigo_tributacao_nacional",
+    "cnpj_emissor", "documento_tomador", "data_competencia", "valor", "municipio_prestacao",
+    "descricao_do_servico", "info_ibs_cbs", "regime_simples", "codigo_tributacao_nacional",
     "codigo_complementar_municipal", "codigo_nbs", "iss_retido", "aliquota_simples",
 )
 

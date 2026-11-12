@@ -24,7 +24,7 @@ NUMBER_FORMATS = {
     "aliquota_simples": "0.00",
 }
 COLUMN_WIDTHS = {
-    "cnpj_emissor": 20, "data_competencia": 16, "documento_tomador": 20,
+    "cnpj_emissor": 20, "data_competencia": 18, "documento_tomador": 20,
     "municipio_prestacao": 24, "codigo_tributacao_nacional": 26, "codigo_complementar_municipal": 30,
     "codigo_nbs": 16, "descricao_do_servico": 60,
 }
