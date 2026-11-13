@@ -76,6 +76,24 @@ Antes de abrir o navegador, o script confere a planilha inteira e para no primei
 - **Linhas ocultas ou filtradas:** são recusadas, para não emitir uma nota que não está à vista. Mostre a linha ou apague o conteúdo dela.
 - **`-` em vez de vazio:** na coluna opcional `codigo_nbs`, `-` quer dizer "não preencher". Com a planilha de empresas, é o jeito de dizer que uma nota não tem NBS mesmo que a empresa tenha.
 
+### Notas de obra
+
+Os códigos de tributação de construção civil (item 07 e alguns dos itens 14 e 99) abrem no portal a seção "Informações para Obra". O RPA preenche essa seção pela opção **Endereço no Brasil**, com as colunas de obra da aba Notas:
+
+| Coluna | Obrigatória | Observação |
+| --- | --- | --- |
+| `obra_cep` | sim | Como texto, com ou sem hífen (`20040-002`). CEP em célula numérica é recusado, porque pode ter perdido o zero à esquerda. |
+| `obra_numero` | sim | Texto livre: aceita `S/N`. |
+| `obra_complemento` | não | |
+| `obra_bairro` e `obra_logradouro` | não | O portal os preenche pelo CEP. Use as duas colunas juntas para trocar o que veio do CEP ou quando o CEP é genérico, de cidade inteira, e não traz o endereço. |
+| `obra_inscricao_imobiliaria` | não | Inscrição imobiliária fiscal (IPTU). |
+
+- Deixe todas as colunas de obra vazias nas notas que não são de obra. As colunas podem até ser apagadas: planilhas sem elas continuam funcionando.
+- Com qualquer coluna de obra preenchida, CEP e número passam a ser obrigatórios.
+- O município, o bairro e o logradouro vêm do CEP. Confira o endereço na tela de revisão.
+- Se a nota tem obra mas o código de tributação não abre a seção, o script para antes de avançar. O portal rejeitaria a nota (erro E0372).
+- Ainda não são suportadas as outras opções da seção: Código de obra (CNO), CIB e Endereço no exterior.
+
 ### Planilha de empresas (opcional)
 
 Para não repetir em toda nota os dados que quase não mudam, cadastre-os em `solicitacoes/empresas.xlsx`, a partir do modelo `solicitacoes/empresas.exemplo.xlsx`, e aponte o `COMPANIES_PATH` do `.env` para ela. A aba `Empresas` tem uma linha por `cnpj_emissor`, com as mesmas colunas da aba Notas, exceto `data_competencia`, `documento_tomador` e `valor`.
@@ -84,13 +102,14 @@ Para não repetir em toda nota os dados que quase não mudam, cadastre-os em `so
 - As colunas que vêm da empresa podem ser apagadas da aba Notas.
 - A planilha de empresas segue as mesmas regras da de notas (texto, alíquota, fórmulas, linhas ocultas). Só as empresas que aparecem nas notas são conferidas, mas a coluna `cnpj_emissor` precisa estar certa em todas as linhas, e cada CNPJ só pode aparecer uma vez.
 - **Atualize a alíquota do Simples todo mês.** Ela depende da receita dos últimos 12 meses. O script mostra a alíquota de cada emissor antes de abrir o navegador: confira.
+- **Obra:** só `obra_cep` e `obra_numero` podem ficar na planilha de empresas, para quem emite sempre para a mesma obra. Os dois vêm juntos da empresa, e só quando os dois estão vazios na nota. Se a nota traz só o CEP, o número não é completado com o da empresa, para não misturar dois endereços. Numa nota sem obra de uma empresa que tem obra, escreva `-` em `obra_cep`. Complemento, bairro, logradouro e inscrição ficam só na aba Notas.
 - Se o código complementar municipal mudar na planilha de empresas, não rode de novo uma planilha de notas antiga sem conferir. O script para quando uma nota bate com uma já registrada em tudo menos nesse código.
 
 ### Registro das notas emitidas
 
 Cada nota emitida é gravada em `notas-emitidas/registro-de-nfse-emitidas-producao.xlsx` (ou `registro-de-nfse-emitidas-homologacao.xlsx`) logo depois da emissão. Ao rodar uma planilha de novo, as notas que já estão no registro são puladas, então uma execução interrompida pode ser retomada com a mesma planilha sem gerar duplicatas.
 
-- A nota é reconhecida por emissor, competência, tomador, código municipal e valor. Corrigir a descrição não faz a nota ser emitida de novo, nem mover um valor da aba Notas para a planilha de empresas.
+- A nota é reconhecida por emissor, competência, tomador, código municipal, valor e obra (CEP e número). Duas notas iguais em obras diferentes são notas diferentes. Corrigir a descrição não faz a nota ser emitida de novo, nem mover um valor da aba Notas para a planilha de empresas.
 - Se uma nota bate com o registro em tudo menos no código municipal, o script para antes de abrir o navegador e lista as notas. Confira no portal: se a nota já saiu, corrija o código; se é outra nota, apague ou ajuste a linha do registro.
 - Uma nota com situação `a confirmar` teve o clique em emitir, mas o portal não confirmou o sucesso. Confira no portal: se ela não foi emitida, apague a linha do registro e rode de novo.
 - Para emitir de propósito uma nota que já está no registro, apague a linha correspondente.
