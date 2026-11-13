@@ -193,8 +193,11 @@ def fill_work_site(page: Page, invoice: Invoice):
         panel.wait_for(state="visible", timeout=5_000)
     except PlaywrightTimeoutError:
         # Informar obra num código que não a aceita é rejeitado pelo Ambiente Nacional (E0372)
+        # A obra pode ter vindo da planilha de empresas sem a pessoa perceber
+        hint = (" (a obra veio da planilha de empresas; para uma nota sem obra, escreva \"-\" em obra_cep)"
+                if work_site.from_companies else "")
         raise ValueError(f"Nota para {invoice.taker_document}: a planilha tem endereço de obra, mas o código "
-                         f"{invoice.service_code} não libera a seção \"Informações para Obra\" no portal")
+                         f"{invoice.service_code} não libera a seção \"Informações para Obra\" no portal{hint}")
     panel.get_by_text("Endereço no Brasil", exact=True).click()
     # O portal busca o CEP ao sair do campo e preenche município, bairro e logradouro
     page.locator("#Obra_CEP").fill(work_site.postal_code)

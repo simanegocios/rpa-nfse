@@ -30,12 +30,15 @@ COLUMNS = (
 
 # Endereço da obra (seção "Informações para Obra", opção "Endereço no Brasil"). Ficam
 # fora de COLUMNS porque são opcionais também no cabeçalho: planilhas sem obra
-# continuam valendo. Não são herdáveis: cada nota de obra tem o seu endereço.
-# Município, bairro e logradouro vêm do CEP; bairro e logradouro só servem para
-# sobrescrever o portal ou completar um CEP genérico de cidade
+# continuam valendo. Município, bairro e logradouro vêm do CEP; bairro e logradouro
+# só servem para sobrescrever o portal ou completar um CEP genérico de cidade
 WORK_SITE_COLUMNS = (
     "obra_cep", "obra_numero", "obra_complemento", "obra_bairro", "obra_logradouro", "obra_inscricao_imobiliaria",
 )
+# Parte do endereço que pode vir da planilha de empresas, para quem emite sempre para
+# a mesma obra. CEP e número são herdados juntos, só quando os dois estão vazios na
+# nota, para nunca misturar o CEP de um endereço com o número de outro
+COMPANY_WORK_SITE_COLUMNS = ("obra_cep", "obra_numero")
 
 # Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
 # vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
@@ -75,6 +78,8 @@ class WorkSite:
     district: str  # bairro; vazio = o que o portal trouxe pelo CEP
     street: str  # logradouro; vazio = o que o portal trouxe pelo CEP
     property_registration: str  # inscrição imobiliária fiscal
+    # CEP e número vieram da planilha de empresas (só para as mensagens; fora da comparação)
+    from_companies: bool = field(default=False, compare=False)
 
     def key(self) -> str:
         # Identifica a obra no registro de notas emitidas
@@ -431,7 +436,8 @@ class Companies:
             return
         row, formula_row = self.rows[cnpj]
         check_visible_row(self.sheet, row, self.header, self.source)
-        for column in INHERITABLE_COLUMNS:
+        # As colunas de obra são opcionais no cabeçalho de Empresas
+        for column in (*INHERITABLE_COLUMNS, *(c for c in COMPANY_WORK_SITE_COLUMNS if c in self.header)):
             index = self.header[column]
             if not is_empty_cell(row[index], formula_row[index]):
                 read_field(row[index], formula_row[index], column, column_parser(column, row[index]), required=False,
@@ -439,21 +445,36 @@ class Companies:
         self.checked.add(cnpj)
 
 
-def parse_work_site(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int]) -> WorkSite | None:
-    # Endereço da obra, só da aba Notas. Coluna ausente no cabeçalho conta como vazia;
-    # tudo vazio = nota sem obra
+def parse_work_site(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int],
+                    companies: Companies | None = None, issuer_cnpj: str = "") -> WorkSite | None:
+    # Endereço da obra. Coluna ausente no cabeçalho conta como vazia; tudo vazio = nota
+    # sem obra. CEP e número vazios (sem "-") nos dois herdam da empresa; "-" num deles
+    # diz que a nota não tem obra mesmo que a empresa tenha
+    def notes_cells(column: str) -> tuple[Cell, Cell] | None:
+        index = header.get(column)
+        return None if index is None else (row[index], formula_row[index])
+
+    inherit = companies is not None and all(
+        cells is None or is_empty_cell(*cells) for cells in map(notes_cells, COMPANY_WORK_SITE_COLUMNS))
+    # Coluna -> células de onde o valor foi lido e a planilha (vazio = Notas)
+    origins: dict[str, tuple[tuple[Cell, Cell] | None, str]] = {}
     values = {}
     for column in WORK_SITE_COLUMNS:
-        index = header.get(column)
-        values[column] = "" if index is None else read_field(
-            row[index], formula_row[index], column, column_parser(column, row[index]), required=False)
+        cells, source = notes_cells(column), ""
+        if inherit and column in COMPANY_WORK_SITE_COLUMNS and column in companies.header:
+            company_cells = companies.cells(issuer_cnpj, column)
+            if company_cells is not None:  # None: CNPJ sem linha em Empresas
+                cells, source = company_cells, companies.source
+        origins[column] = (cells, source)
+        values[column] = "" if cells is None else read_field(
+            *cells, column, column_parser(column, cells[0]), required=False, source=source)
     if not any(values.values()):
         return None
 
     def missing(column: str, reason: str) -> InvoiceReadError:
-        index = header.get(column)
-        position = (f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}" if index is None
-                    else f"Linha {row[index].row}, coluna {row[index].column_letter} ({column}): a célula está vazia")
+        cells, source = origins[column]
+        position = (f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}" if cells is None
+                    else f"{source}Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): a célula está vazia")
         return InvoiceReadError(f"{position}, {reason}")
 
     filled = ", ".join(column for column, value in values.items() if value)
@@ -472,6 +493,7 @@ def parse_work_site(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header
         district=values["obra_bairro"],
         street=values["obra_logradouro"],
         property_registration=values["obra_inscricao_imobiliaria"],
+        from_companies=any(source and values[column] for column, (_, source) in origins.items()),
     )
 
 
@@ -523,9 +545,9 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         amount=value_of("valor"),
         iss_withheld=value_of("iss_retido"),
         simples_rate=value_of("aliquota_simples"),
-        work_site=parse_work_site(row, formula_row, header),
+        work_site=parse_work_site(row, formula_row, header, companies, issuer_cnpj),
     )
-    invoice.from_companies = from_companies
+    invoice.from_companies = from_companies or bool(invoice.work_site and invoice.work_site.from_companies)
     return invoice
 
 

@@ -9,11 +9,13 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from invoices import (
     COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, SHEET_NAME, TEMPLATE_PATH,
-    WORK_SITE_COLUMNS,
+    COMPANY_WORK_SITE_COLUMNS, WORK_SITE_COLUMNS,
 )
 
 # O modelo de notas traz as colunas da obra no fim; ficam vazias nas notas sem obra
 INVOICE_COLUMNS = (*COLUMNS, *WORK_SITE_COLUMNS)
+# O de empresas, só o CEP e o número, para quem emite sempre para a mesma obra
+COMPANY_TEMPLATE_COLUMNS = (*COMPANY_COLUMNS, *COMPANY_WORK_SITE_COLUMNS)
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
 LAST_ROW = 1000
@@ -55,7 +57,7 @@ EXAMPLE_ROW = {
     "aliquota_simples": Decimal("8.39"),
 }
 # Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota
-COMPANY_EXAMPLE_ROW = {column: EXAMPLE_ROW[column] for column in COMPANY_COLUMNS}
+COMPANY_EXAMPLE_ROW = {column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS}
 
 
 def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = SHEET_NAME, columns: tuple[str, ...] = INVOICE_COLUMNS):
@@ -90,5 +92,5 @@ def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = 
 if __name__ == "__main__":
     write_workbook([EXAMPLE_ROW], Path(TEMPLATE_PATH))
     print("Modelo de notas gerado em", TEMPLATE_PATH)
-    write_workbook([COMPANY_EXAMPLE_ROW], Path(COMPANIES_TEMPLATE_PATH), COMPANIES_SHEET_NAME, COMPANY_COLUMNS)
+    write_workbook([COMPANY_EXAMPLE_ROW], Path(COMPANIES_TEMPLATE_PATH), COMPANIES_SHEET_NAME, COMPANY_TEMPLATE_COLUMNS)
     print("Modelo de empresas gerado em", COMPANIES_TEMPLATE_PATH)
