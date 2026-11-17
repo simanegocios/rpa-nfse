@@ -14,8 +14,12 @@ from invoices import (
 
 # O modelo de notas traz as colunas da obra no fim; ficam vazias nas notas sem obra
 INVOICE_COLUMNS = (*COLUMNS, *WORK_SITE_COLUMNS)
-# O de empresas, só o CEP e o número, para quem emite sempre para a mesma obra
-COMPANY_TEMPLATE_COLUMNS = (*COMPANY_COLUMNS, *COMPANY_WORK_SITE_COLUMNS)
+# O de empresas traz a razão social logo depois do CNPJ, só para a pessoa reconhecer
+# a empresa: o script não lê essa coluna. Da obra, só o CEP e o número, para quem
+# emite sempre para a mesma obra
+COMPANY_TEMPLATE_COLUMNS = (
+    COMPANY_COLUMNS[0], "razao_social", *COMPANY_COLUMNS[1:], *COMPANY_WORK_SITE_COLUMNS,
+)
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
 LAST_ROW = 1000
@@ -30,7 +34,7 @@ NUMBER_FORMATS = {
     "aliquota_simples": "0.00",
 }
 COLUMN_WIDTHS = {
-    "cnpj_emissor": 20, "data_competencia": 18, "documento_tomador": 20,
+    "cnpj_emissor": 20, "razao_social": 40, "data_competencia": 18, "documento_tomador": 20,
     "municipio_prestacao": 24, "codigo_tributacao_nacional": 26, "codigo_complementar_municipal": 30,
     "codigo_nbs": 16, "descricao_do_servico": 60,
     "obra_cep": 12, "obra_numero": 12, "obra_complemento": 20, "obra_bairro": 24, "obra_logradouro": 36,
@@ -57,7 +61,10 @@ EXAMPLE_ROW = {
     "aliquota_simples": Decimal("8.39"),
 }
 # Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota
-COMPANY_EXAMPLE_ROW = {column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS}
+COMPANY_EXAMPLE_ROW = {
+    **{column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS},
+    "razao_social": "EMPRESA EXEMPLO LTDA",
+}
 
 
 def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = SHEET_NAME, columns: tuple[str, ...] = INVOICE_COLUMNS):
