@@ -28,6 +28,18 @@ COLUMNS = (
     "codigo_complementar_municipal", "codigo_nbs", "iss_retido", "aliquota_simples",
 )
 
+# Endereço da obra (seção "Informações para Obra", opção "Endereço no Brasil"). Ficam
+# fora de COLUMNS porque são opcionais também no cabeçalho: planilhas sem obra
+# continuam valendo. Município, bairro e logradouro vêm do CEP; bairro e logradouro
+# só servem para sobrescrever o portal ou completar um CEP genérico de cidade
+WORK_SITE_COLUMNS = (
+    "obra_cep", "obra_numero", "obra_complemento", "obra_bairro", "obra_logradouro", "obra_inscricao_imobiliaria",
+)
+# Parte do endereço que pode vir da planilha de empresas, para quem emite sempre para
+# a mesma obra. CEP e número são herdados juntos, só quando os dois estão vazios na
+# nota, para nunca misturar o CEP de um endereço com o número de outro
+COMPANY_WORK_SITE_COLUMNS = ("obra_cep", "obra_numero")
+
 # Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
 # vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
 PER_INVOICE_COLUMNS = ("cnpj_emissor", "data_competencia", "documento_tomador", "valor")
@@ -58,6 +70,23 @@ class InvoiceReadError(ValueError):
 
 
 @dataclass
+class WorkSite:
+    # Endereço da obra no Brasil; os campos opcionais ficam vazios ("")
+    postal_code: str  # CEP só com os 8 dígitos
+    number: str  # texto: aceita "S/N"
+    complement: str
+    district: str  # bairro; vazio = o que o portal trouxe pelo CEP
+    street: str  # logradouro; vazio = o que o portal trouxe pelo CEP
+    property_registration: str  # inscrição imobiliária fiscal
+    # CEP e número vieram da planilha de empresas (só para as mensagens; fora da comparação)
+    from_companies: bool = field(default=False, compare=False)
+
+    def key(self) -> str:
+        # Identifica a obra no registro de notas emitidas
+        return f"{self.postal_code}, {self.number.upper()}"
+
+
+@dataclass
 class Invoice:
     # Uma linha da planilha = uma NFS-e a emitir
     issuer_cnpj: str
@@ -74,6 +103,7 @@ class Invoice:
     amount: Decimal
     iss_withheld: bool  # "Sim"/"Não": há retenção do ISSQN pelo tomador/intermediário
     simples_rate: Decimal  # alíquota do Simples Nacional em %, ex.: 8,79
+    work_site: WorkSite | None = None  # endereço da obra; None = nota sem obra
     # Algum campo veio da planilha de empresas (só para o resumo; fora da comparação)
     from_companies: bool = field(default=False, compare=False)
 
@@ -210,6 +240,27 @@ def parse_nbs_code(value: object) -> str:
     return code.replace(".", "")
 
 
+def parse_postal_code(value: object) -> str:
+    # CEP em célula numérica já perdeu os zeros à esquerda (CEPs de SP começam com 0):
+    # recusa em vez de completar, como nos documentos
+    if is_number(value):
+        raise ValueError(f"a célula guarda o número {value}, e um CEP em número pode ter perdido zeros à esquerda: {TEXT_FORMAT_HINT}")
+    postal_code = re.sub(r"[\s.-]", "", parse_text(value))
+    if postal_code and not re.fullmatch(r"\d{8}", postal_code):
+        raise ValueError(f"CEP inválido: {value!r} (use 8 dígitos, ex.: 20040-002)")
+    return postal_code
+
+
+def parse_street_number(value: object) -> str:
+    # Número do endereço é texto ("S/N", "100A"); um inteiro digitado em célula Geral
+    # não perde nada e é aceito
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, int):
+        return str(value)
+    return parse_text(value)
+
+
 def document_text(value: object) -> str:
     # Documento em célula numérica já perdeu os zeros à esquerda. Não completa com
     # zeros: 11 dígitos podem ser um CPF ou um CNPJ cortado, e errar emitiria uma
@@ -310,6 +361,8 @@ PARSERS: dict[str, Callable[[object], object]] = {
     "codigo_nbs": parse_nbs_code,
     "valor": parse_two_decimals,
     "iss_retido": parse_yes_no,
+    "obra_cep": parse_postal_code,
+    "obra_numero": parse_street_number,
 }
 
 
@@ -383,12 +436,65 @@ class Companies:
             return
         row, formula_row = self.rows[cnpj]
         check_visible_row(self.sheet, row, self.header, self.source)
-        for column in INHERITABLE_COLUMNS:
+        # As colunas de obra são opcionais no cabeçalho de Empresas
+        for column in (*INHERITABLE_COLUMNS, *(c for c in COMPANY_WORK_SITE_COLUMNS if c in self.header)):
             index = self.header[column]
             if not is_empty_cell(row[index], formula_row[index]):
                 read_field(row[index], formula_row[index], column, column_parser(column, row[index]), required=False,
                            source=self.source, allow_dash=column in OPTIONAL_COLUMNS)
         self.checked.add(cnpj)
+
+
+def parse_work_site(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int],
+                    companies: Companies | None = None, issuer_cnpj: str = "") -> WorkSite | None:
+    # Endereço da obra. Coluna ausente no cabeçalho conta como vazia; tudo vazio = nota
+    # sem obra. CEP e número vazios (sem "-") nos dois herdam da empresa; "-" num deles
+    # diz que a nota não tem obra mesmo que a empresa tenha
+    def notes_cells(column: str) -> tuple[Cell, Cell] | None:
+        index = header.get(column)
+        return None if index is None else (row[index], formula_row[index])
+
+    inherit = companies is not None and all(
+        cells is None or is_empty_cell(*cells) for cells in map(notes_cells, COMPANY_WORK_SITE_COLUMNS))
+    # Coluna -> células de onde o valor foi lido e a planilha (vazio = Notas)
+    origins: dict[str, tuple[tuple[Cell, Cell] | None, str]] = {}
+    values = {}
+    for column in WORK_SITE_COLUMNS:
+        cells, source = notes_cells(column), ""
+        if inherit and column in COMPANY_WORK_SITE_COLUMNS and column in companies.header:
+            company_cells = companies.cells(issuer_cnpj, column)
+            if company_cells is not None:  # None: CNPJ sem linha em Empresas
+                cells, source = company_cells, companies.source
+        origins[column] = (cells, source)
+        values[column] = "" if cells is None else read_field(
+            *cells, column, column_parser(column, cells[0]), required=False, source=source)
+    if not any(values.values()):
+        return None
+
+    def missing(column: str, reason: str) -> InvoiceReadError:
+        cells, source = origins[column]
+        position = (f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}" if cells is None
+                    else f"{source}Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): a célula está vazia")
+        return InvoiceReadError(f"{position}, {reason}")
+
+    filled = ", ".join(column for column, value in values.items() if value)
+    for column in ("obra_cep", "obra_numero"):
+        if not values[column]:
+            raise missing(column, f"mas a nota tem dados da obra ({filled}); o endereço da obra precisa de CEP e número")
+    # Com um deles, o outro também é sobrescrito: misturar o bairro de um endereço com
+    # o logradouro trazido pelo CEP de outro daria um endereço que não existe
+    if bool(values["obra_bairro"]) != bool(values["obra_logradouro"]):
+        empty = "obra_logradouro" if values["obra_bairro"] else "obra_bairro"
+        raise missing(empty, "mas a outra está preenchida; informe bairro e logradouro juntos ou deixe os dois para o CEP")
+    return WorkSite(
+        postal_code=values["obra_cep"],
+        number=values["obra_numero"],
+        complement=values["obra_complemento"],
+        district=values["obra_bairro"],
+        street=values["obra_logradouro"],
+        property_registration=values["obra_inscricao_imobiliaria"],
+        from_companies=any(source and values[column] for column, (_, source) in origins.items()),
+    )
 
 
 def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int], companies: Companies | None = None) -> Invoice:
@@ -439,8 +545,9 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         amount=value_of("valor"),
         iss_withheld=value_of("iss_retido"),
         simples_rate=value_of("aliquota_simples"),
+        work_site=parse_work_site(row, formula_row, header, companies, issuer_cnpj),
     )
-    invoice.from_companies = from_companies
+    invoice.from_companies = from_companies or bool(invoice.work_site and invoice.work_site.from_companies)
     return invoice
 
 

@@ -33,19 +33,23 @@ COLUMNS = {
     "emitted_at": "emitida_em", "status": "situacao", "issuer_cnpj": "cnpj_emissor",
     "competence_date": "data_competencia", "taker_document": "documento_tomador",
     "municipal_code": "codigo_complementar_municipal", "amount": "valor",
-    "description": "descricao_do_servico",
+    "description": "descricao_do_servico", "work_site": "obra",
 }
+# Colunas acrescentadas depois da primeira versão do registro: um arquivo antigo sem
+# elas continua valendo (lidas como vazias) e ganha o cabeçalho na próxima gravação
+LATER_COLUMNS = {"work_site"}
 # Fora destas colunas tudo é Texto, para o Excel não cortar zeros à esquerda se a
 # pessoa redigitar um documento
 NUMBER_FORMATS = {"emitted_at": "dd/mm/yyyy hh:mm:ss", "competence_date": "dd/mm/yyyy", "amount": "#,##0.00"}
 TEXT_FORMAT = "@"
 COLUMN_WIDTHS = {
     "emitted_at": 20, "issuer_cnpj": 18, "competence_date": 16, "taker_document": 20,
-    "municipal_code": 30, "description": 60,
+    "municipal_code": 30, "description": 60, "work_site": 22,
 }
 # Só estas colunas podem ficar vazias: as outras formam a identidade da nota, e
 # ignorar uma linha incompleta faria a nota ser emitida de novo
-OPTIONAL_COLUMNS = {"emitted_at", "status", "description"}
+# (a obra fica vazia nas notas sem obra)
+OPTIONAL_COLUMNS = {"emitted_at", "status", "description", "work_site"}
 
 
 def timestamp_text(value: object) -> str:
@@ -56,7 +60,7 @@ PARSERS = {
     "emitted_at": timestamp_text, "status": parse_text, "issuer_cnpj": document_text,
     "competence_date": parse_competence_date, "taker_document": document_text,
     "municipal_code": parse_text, "amount": parse_two_decimals,
-    "description": parse_text,
+    "description": parse_text, "work_site": parse_text,
 }
 
 
@@ -65,15 +69,23 @@ def normalize_document(value: str) -> str:
     return re.sub(r"[^0-9A-Z]", "", value.upper())
 
 
-def identity(issuer_cnpj: str, competence_date: str, taker_document: str, municipal_code: str, amount: Decimal) -> tuple:
-    # O que identifica uma nota: emissor, competência, tomador, serviço e valor.
+def identity(issuer_cnpj: str, competence_date: str, taker_document: str, municipal_code: str, amount: Decimal,
+             work_site: str) -> tuple:
+    # O que identifica uma nota: emissor, competência, tomador, serviço, valor e obra
+    # (CEP + número; o mesmo cliente pode ter duas obras com o mesmo valor no mês).
     # A descrição fica de fora de propósito: corrigir um texto depois de emitir
     # não pode fazer a nota ser emitida de novo
-    return (issuer_cnpj, competence_date, normalize_document(taker_document), municipal_code.strip(), amount.quantize(Decimal("0.01")))
+    return (issuer_cnpj, competence_date, normalize_document(taker_document), municipal_code.strip(),
+            amount.quantize(Decimal("0.01")), " ".join(work_site.upper().split()))
+
+
+def work_site_key(invoice: Invoice) -> str:
+    return invoice.work_site.key() if invoice.work_site else ""
 
 
 def invoice_identity(invoice: Invoice) -> tuple:
-    return identity(invoice.issuer_cnpj, invoice.competence_date, invoice.taker_document, invoice.municipal_code, invoice.amount)
+    return identity(invoice.issuer_cnpj, invoice.competence_date, invoice.taker_document, invoice.municipal_code,
+                    invoice.amount, work_site_key(invoice))
 
 
 def without_municipal_code(key: tuple) -> tuple:
@@ -86,12 +98,23 @@ Entry = tuple[Invoice, dict[str, object]]
 
 
 def read_positions(sheet: Worksheet) -> dict[str, int]:
-    # Atributo -> índice da coluna, sem depender da ordem: a pessoa pode reorganizar o registro no Excel
+    # Atributo -> índice da coluna, sem depender da ordem: a pessoa pode reorganizar o registro no Excel.
+    # As colunas de LATER_COLUMNS que faltam ficam de fora (registro antigo)
     found = {str(cell.value).strip(): index for index, cell in enumerate(sheet[1]) if cell.value is not None}
-    missing = [column for column in COLUMNS.values() if column not in found]
+    missing = [column for attribute, column in COLUMNS.items() if column not in found and attribute not in LATER_COLUMNS]
     if missing:
         raise InvoiceReadError(f"Linha 1 (cabeçalho): faltam as colunas {', '.join(missing)}")
-    return {attribute: found[column] for attribute, column in COLUMNS.items()}
+    return {attribute: found[column] for attribute, column in COLUMNS.items() if column in found}
+
+
+def add_later_columns(sheet: Worksheet):
+    # Registro antigo: acrescenta no fim o cabeçalho das colunas criadas depois
+    found = {str(cell.value).strip() for cell in sheet[1] if cell.value is not None}
+    for attribute in LATER_COLUMNS:
+        if COLUMNS[attribute] not in found:
+            index = sheet.max_column + 1
+            sheet.cell(row=1, column=index, value=COLUMNS[attribute]).font = Font(bold=True)
+            sheet.column_dimensions[get_column_letter(index)].width = COLUMN_WIDTHS.get(attribute, 14)
 
 
 def new_workbook() -> Workbook:
@@ -106,6 +129,7 @@ def new_workbook() -> Workbook:
 
 
 def append_row(sheet: Worksheet, row: dict[str, object]):
+    add_later_columns(sheet)
     positions = read_positions(sheet)
     line = sheet.max_row + 1
     for attribute, value in row.items():
@@ -152,11 +176,13 @@ class EmissionLog:
             for cells in sheet.iter_rows(min_row=2):
                 if is_blank(cells, cells):  # linha só limpa no Excel, sem ser excluída
                     continue
-                row = {
+                row = {attribute: "" for attribute in LATER_COLUMNS}
+                row.update({
                     attribute: read_field(cells[index], cells[index], COLUMNS[attribute], PARSERS[attribute], attribute not in OPTIONAL_COLUMNS)
                     for attribute, index in positions.items()
-                }
-                key = identity(row["issuer_cnpj"], row["competence_date"], row["taker_document"], row["municipal_code"], row["amount"])
+                })
+                key = identity(row["issuer_cnpj"], row["competence_date"], row["taker_document"], row["municipal_code"],
+                               row["amount"], row["work_site"])
                 self.entries[key].append(row)
         except InvoiceReadError as error:
             raise InvoiceReadError(f"{self.path}: {error}") from error
@@ -208,6 +234,7 @@ class EmissionLog:
             "municipal_code": invoice.municipal_code,
             "amount": invoice.amount,
             "description": invoice.description,
+            "work_site": work_site_key(invoice),
         }
         # A nota já foi emitida: desistir de gravar faria ela sair de novo na próxima
         # execução, então espera a pessoa fechar o arquivo no Excel
