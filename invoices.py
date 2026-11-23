@@ -38,14 +38,9 @@ COLUMNS = (
 WORK_SITE_COLUMNS = (
     "obra_cep", "obra_numero", "obra_complemento", "obra_bairro", "obra_logradouro", "obra_inscricao_imobiliaria",
 )
-# Parte do endereço que pode vir da planilha de empresas, para quem emite sempre para
-# a mesma obra. CEP e número são herdados juntos, só quando os dois estão vazios na
-# nota, para nunca misturar o CEP de um endereço com o número de outro
-COMPANY_WORK_SITE_COLUMNS = ("obra_cep", "obra_numero")
 
 # Tomador no exterior (etapa Pessoas) e país da prestação (etapa Serviço). Também são
-# opcionais no cabeçalho e ficam só na aba Notas: cada nota tem o seu tomador.
-# localizacao_tomador vazia = Brasil, o comportamento de antes
+# opcionais no cabeçalho. localizacao_tomador vazia = Brasil, o comportamento de antes
 TAKER_LOCATION_COLUMN = "localizacao_tomador"
 FOREIGN_TAKER_COLUMNS = (
     "nome_tomador", "logradouro_tomador", "numero_tomador", "complemento_tomador", "bairro_tomador",
@@ -55,7 +50,7 @@ FOREIGN_TAKER_COLUMNS = (
 OPTIONAL_FOREIGN_TAKER_COLUMNS = ("complemento_tomador",)
 SERVICE_COUNTRY_COLUMN = "pais_prestacao"
 # Seção "Informações para Comércio Exterior": exigida quando o tomador ou o local da
-# prestação está no exterior. Só na aba Notas: vínculo e moeda dependem do cliente
+# prestação está no exterior
 FOREIGN_TRADE_COLUMNS = (
     "modo_prestacao", "vinculo_partes", "moeda", "valor_moeda_estrangeira",
     "mecanismo_apoio_prestador", "mecanismo_apoio_tomador", "movimentacao_temp_bens", "compartilhar_mdic",
@@ -118,9 +113,17 @@ TEMPORARY_GOODS = {
 
 # Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
 # vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
-PER_INVOICE_COLUMNS = ("cnpj_emissor", "data_competencia", "documento_tomador", "valor")
-INHERITABLE_COLUMNS = tuple(column for column in COLUMNS if column not in PER_INVOICE_COLUMNS)
+PER_INVOICE_COLUMNS = ("cnpj_emissor", "data_competencia", "valor")
+# O tomador é herdado em bloco (TAKER_COLUMNS), nunca célula a célula
+INHERITABLE_COLUMNS = tuple(column for column in COLUMNS if column not in (*PER_INVOICE_COLUMNS, "documento_tomador"))
+# Obrigatórias no cabeçalho de Empresas (as de antes, para as planilhas atuais valerem)
 COMPANY_COLUMNS = ("cnpj_emissor", *INHERITABLE_COLUMNS)
+# Tomador: herdado inteiro, só quando todas estas células estão vazias na nota, para
+# nunca misturar o nome de um cliente com o endereço ou o documento de outro
+TAKER_COLUMNS = (TAKER_LOCATION_COLUMN, "documento_tomador", *FOREIGN_TAKER_COLUMNS)
+# Opcionais no cabeçalho de Empresas: tomador e obra (em bloco), país da prestação e
+# comércio exterior (célula a célula)
+COMPANY_OPTIONAL_COLUMNS = (*TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS)
 # Colunas que podem ficar vazias: nem toda nota tem NBS
 OPTIONAL_COLUMNS = ("codigo_nbs",)
 # Vazio de propósito: com a planilha de empresas, a célula vazia herda o valor da
@@ -154,7 +157,7 @@ class WorkSite:
     district: str  # bairro; vazio = o que o portal trouxe pelo CEP
     street: str  # logradouro; vazio = o que o portal trouxe pelo CEP
     property_registration: str  # inscrição imobiliária fiscal
-    # CEP e número vieram da planilha de empresas (só para as mensagens; fora da comparação)
+    # A obra veio da planilha de empresas (só para as mensagens; fora da comparação)
     from_companies: bool = field(default=False, compare=False)
 
     def key(self) -> str:
@@ -623,8 +626,8 @@ class Companies:
             return
         row, formula_row = self.rows[cnpj]
         check_visible_row(self.sheet, row, self.header, self.source)
-        # As colunas de obra são opcionais no cabeçalho de Empresas
-        for column in (*INHERITABLE_COLUMNS, *(c for c in COMPANY_WORK_SITE_COLUMNS if c in self.header)):
+        # Tomador, país da prestação, comércio exterior e obra são opcionais no cabeçalho
+        for column in (*INHERITABLE_COLUMNS, *(c for c in COMPANY_OPTIONAL_COLUMNS if c in self.header)):
             index = self.header[column]
             if not is_empty_cell(row[index], formula_row[index]):
                 read_field(row[index], formula_row[index], column, column_parser(column, row[index]), required=False,
@@ -635,20 +638,21 @@ class Companies:
 def parse_work_site(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int],
                     companies: Companies | None = None, issuer_cnpj: str = "") -> WorkSite | None:
     # Endereço da obra. Coluna ausente no cabeçalho conta como vazia; tudo vazio = nota
-    # sem obra. CEP e número vazios (sem "-") nos dois herdam da empresa; "-" num deles
-    # diz que a nota não tem obra mesmo que a empresa tenha
+    # sem obra. Com todas as colunas da obra vazias (sem "-") na nota, a obra inteira vem
+    # da empresa, para nunca misturar o CEP de um endereço com o número de outro; "-"
+    # numa delas diz que a nota não tem obra mesmo que a empresa tenha
     def notes_cells(column: str) -> tuple[Cell, Cell] | None:
         index = header.get(column)
         return None if index is None else (row[index], formula_row[index])
 
     inherit = companies is not None and all(
-        cells is None or is_empty_cell(*cells) for cells in map(notes_cells, COMPANY_WORK_SITE_COLUMNS))
+        cells is None or is_empty_cell(*cells) for cells in map(notes_cells, WORK_SITE_COLUMNS))
     # Coluna -> células de onde o valor foi lido e a planilha (vazio = Notas)
     origins: dict[str, tuple[tuple[Cell, Cell] | None, str]] = {}
     values = {}
     for column in WORK_SITE_COLUMNS:
         cells, source = notes_cells(column), ""
-        if inherit and column in COMPANY_WORK_SITE_COLUMNS and column in companies.header:
+        if inherit and column in companies.header:
             company_cells = companies.cells(issuer_cnpj, column)
             if company_cells is not None:  # None: CNPJ sem linha em Empresas
                 cells, source = company_cells, companies.source
@@ -686,56 +690,86 @@ def parse_work_site(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header
 
 def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict[str, int], companies: Companies | None = None) -> Invoice:
     from_companies = False
-
-    def value_of(column: str):
-        nonlocal from_companies
-        required = column not in OPTIONAL_COLUMNS
-        index = header.get(column)
-        cells = None if index is None else (row[index], formula_row[index])
-        # A aba Notas vence; a célula vazia (sem "-") herda o valor da empresa
-        if companies is None or column not in INHERITABLE_COLUMNS or (cells and not is_empty_cell(*cells)):
-            return read_field(*cells, column, column_parser(column, cells[0]), required)
-        company_cells = companies.cells(issuer_cnpj, column)
-        if company_cells and not is_empty_cell(*company_cells):
-            from_companies = True
-            return read_field(*company_cells, column, column_parser(column, company_cells[0]), required, source=companies.source)
-        if not required:
-            return ""
-        # Vazio nas duas planilhas: o erro aponta a célula da nota e diz por que não herdou
-        if cells:
-            position = f"Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): a célula está vazia"
-        else:
-            position = f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}"
-        if company_cells is None:
-            reason = f"e o CNPJ {issuer_cnpj} não está em {companies.path}"
-        else:
-            reason = f"e está vazia também em {companies.path} (linha {companies.line(issuer_cnpj)})"
-        raise InvoiceReadError(f"{position} {reason}")
+    # Origem de um valor: as células (None = coluna ausente no cabeçalho) e a planilha
+    # ("" = aba Notas; senão o prefixo de Empresas usado nas mensagens)
+    Origin = tuple[tuple[Cell, Cell] | None, str]
 
     def notes_cells(column: str) -> tuple[Cell, Cell] | None:
         index = header.get(column)
         return None if index is None else (row[index], formula_row[index])
 
-    def notes_value(column: str, required: bool, reason: str = ""):
-        # Colunas só da aba Notas e opcionais no cabeçalho (tomador no exterior, país da
-        # prestação, comércio exterior); reason diz por que a coluna é exigida nesta nota
-        cells = notes_cells(column)
-        if cells is None:
-            if required:
-                raise InvoiceReadError(f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}, mas {reason}")
-            return ""
-        return read_field(*cells, column, column_parser(column, cells[0]), required)
+    def company_cells(column: str) -> tuple[Cell, Cell] | None:
+        # None: sem planilha de empresas, coluna fora do cabeçalho dela ou CNPJ sem linha
+        if companies is None or column not in companies.header:
+            return None
+        return companies.cells(issuer_cnpj, column)
 
-    def reject_filled(columns: tuple[str, ...], reason: str):
+    def missing(column: str, reason: str = "", inherit: bool = False) -> InvoiceReadError:
+        # Campo obrigatório vazio: aponta a célula da nota e, se a empresa podia completar,
+        # diz por que não completou
+        cells = notes_cells(column)
+        if cells:
+            position = f"Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): a célula está vazia"
+        else:
+            position = f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}"
+        if inherit and companies is not None:
+            if issuer_cnpj not in companies.rows:
+                position += f" e o CNPJ {issuer_cnpj} não está em {companies.path}"
+            elif column not in companies.header:
+                position += f" nem em {companies.path}"
+            else:
+                position += f" e está vazia também em {companies.path} (linha {companies.line(issuer_cnpj)})"
+        return InvoiceReadError(f"{position}, mas {reason}" if reason else position)
+
+    def read_origin(column: str, origin: Origin, required: bool, reason: str = "", inherit: bool = False):
+        # Lê o valor de onde ele veio. inherit diz que a empresa podia ter completado o
+        # campo, para a mensagem de campo vazio explicar por que não completou
+        nonlocal from_companies
+        cells, source = origin
+        if cells is None or (required and is_empty_cell(*cells)):
+            if required:
+                raise missing(column, reason, inherit)
+            return ""
+        value = read_field(*cells, column, column_parser(column, cells[0]), required, source=source)
+        if source and value != "":
+            from_companies = True
+        return value
+
+    def value_of(column: str, required: bool | None = None, reason: str = ""):
+        # Célula a célula: a aba Notas vence; a célula vazia (sem "-") herda o valor da empresa
+        if required is None:
+            required = column not in OPTIONAL_COLUMNS
+        cells = notes_cells(column)
+        inherit = companies is not None and (
+            column in INHERITABLE_COLUMNS or column in (SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS))
+        if inherit and (cells is None or is_empty_cell(*cells)):
+            company = company_cells(column)
+            if company is not None and not is_empty_cell(*company):
+                return read_origin(column, (company, companies.source), required)
+        return read_origin(column, (cells, ""), required, reason, inherit)
+
+    def block_origins(columns: tuple[str, ...]) -> tuple[dict[str, Origin], bool]:
+        # Em bloco: só quando todas as células do bloco estão vazias na nota (sem "-"),
+        # todas vêm da empresa; com alguma preenchida, todas vêm da nota
+        inherit = companies is not None and all(
+            cells is None or is_empty_cell(*cells) for cells in map(notes_cells, columns))
+        if inherit:
+            return {column: (company_cells(column), companies.source) for column in columns}, True
+        return notes_origins(columns), False
+
+    def notes_origins(columns: tuple[str, ...]) -> dict[str, Origin]:
+        return {column: (notes_cells(column), "") for column in columns}
+
+    def reject_filled(origins: dict[str, Origin], columns: tuple[str, ...], reason: str):
         # Célula preenchida que esta nota não usaria: recusa em vez de ignorar, para não
         # emitir uma nota diferente da que a pessoa está vendo na planilha ("-" vale como vazio)
         for column in columns:
-            cells = notes_cells(column)
+            cells, source = origins[column]
             if cells is None or is_empty_cell(*cells):
                 continue
             if isinstance(cells[0].value, str) and cells[0].value.strip() == EXPLICIT_EMPTY:
                 continue
-            raise InvoiceReadError(f"Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): {reason}")
+            raise InvoiceReadError(f"{source}Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): {reason}")
 
     # O CNPJ vem primeiro: é ele que escolhe a linha da empresa
     issuer_cnpj = value_of("cnpj_emissor")
@@ -743,52 +777,74 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         companies.check(issuer_cnpj)
 
     # Tomador: no Brasil é identificado pelo CPF/CNPJ (o portal traz o nome); no exterior,
-    # sem NIF, pelo nome e pelo endereço. nome_tomador sempre existiu nas planilhas
-    # antigas e continua ignorado fora do exterior
-    location = notes_value(TAKER_LOCATION_COLUMN, required=False) or LOCATION_BRAZIL
+    # sem NIF, pelo nome e pelo endereço. Vem inteiro da nota ou inteiro da empresa.
+    # nome_tomador sempre existiu nas planilhas antigas e continua ignorado fora do exterior
+    taker, inherit_taker = block_origins(TAKER_COLUMNS)
+    from_label = " (o tomador veio da planilha de empresas, porque as colunas do tomador estão vazias na nota)" \
+        if inherit_taker else ""
+    # Nota com só parte do tomador: explica por que o tomador da empresa não foi usado
+    partial = [column for column, (cells, _) in taker.items() if cells is not None and not is_empty_cell(*cells)]
+    partial_reason = (f"com {', '.join(partial)} preenchida na nota, o tomador inteiro vem da nota, e não de "
+                      f"{companies.path}") if companies is not None and not inherit_taker else ""
+    location =read_origin(TAKER_LOCATION_COLUMN, taker[TAKER_LOCATION_COLUMN], required=False) or LOCATION_BRAZIL
     other_taker_columns = tuple(column for column in FOREIGN_TAKER_COLUMNS if column != "nome_tomador")
     foreign_taker = None
     if location == LOCATION_BRAZIL:
-        taker_document = value_of("documento_tomador")
-        reject_filled(other_taker_columns, "só vale com tomador no exterior (localizacao_tomador = Exterior); apague a célula")
+        taker_document = read_origin("documento_tomador", taker["documento_tomador"], True, partial_reason, inherit_taker)
+        reject_filled(taker, other_taker_columns,
+                      f"só vale com tomador no exterior (localizacao_tomador = Exterior){from_label}; apague a célula")
     elif location == LOCATION_ABROAD:
-        reject_filled(("documento_tomador",), "tomador no exterior com NIF ainda não é suportado; para tomador sem NIF, deixe a célula vazia")
+        reject_filled(taker, ("documento_tomador",), "tomador no exterior com NIF ainda não é suportado; "
+                      f"para tomador sem NIF, deixe a célula vazia{from_label}")
         taker_document = ""
-        reason = "a nota tem tomador no exterior (localizacao_tomador = Exterior)"
-        taker = {column: notes_value(column, column not in OPTIONAL_FOREIGN_TAKER_COLUMNS, reason)
-                 for column in FOREIGN_TAKER_COLUMNS}
+        reason = f"a nota tem tomador no exterior (localizacao_tomador = Exterior){from_label}"
+        if partial_reason:
+            reason += f"; {partial_reason}"
+        values = {column: read_origin(column, taker[column], column not in OPTIONAL_FOREIGN_TAKER_COLUMNS,
+                                      reason, inherit_taker)
+                  for column in FOREIGN_TAKER_COLUMNS}
         foreign_taker = ForeignTaker(
-            name=taker["nome_tomador"], street=taker["logradouro_tomador"], number=taker["numero_tomador"],
-            complement=taker["complemento_tomador"], district=taker["bairro_tomador"], city=taker["cidade_tomador"],
-            postal_code=taker["codigo_postal"], region=taker["regiao_tomador"], country=taker["pais_tomador"],
-            nif_reason=taker["motivo_nao_nif"],
+            name=values["nome_tomador"], street=values["logradouro_tomador"], number=values["numero_tomador"],
+            complement=values["complemento_tomador"], district=values["bairro_tomador"], city=values["cidade_tomador"],
+            postal_code=values["codigo_postal"], region=values["regiao_tomador"], country=values["pais_tomador"],
+            nif_reason=values["motivo_nao_nif"],
         )
     else:
         # Tomador não informado: lido aqui, mas o preenchimento ainda não é suportado (main.py)
-        reject_filled(("documento_tomador", *other_taker_columns), "a nota não informa o tomador "
-                      "(localizacao_tomador = Não informado); apague a célula")
+        reject_filled(taker, ("documento_tomador", *other_taker_columns), "a nota não informa o tomador "
+                      f"(localizacao_tomador = Não informado){from_label}; apague a célula")
         taker_document = ""
 
     # Local da prestação: no Brasil, município e código complementar como antes. Com país
     # estrangeiro o portal desativa o município e não carrega o código complementar, então
-    # os valores da planilha de empresas são ignorados e os da aba Notas recusados
-    service_country = notes_value(SERVICE_COUNTRY_COLUMN, required=False) or BRAZIL
+    # os valores da planilha de empresas são ignorados e os da aba Notas recusados. O país
+    # da empresa só vale se a nota não informa o município: com ele, a prestação é no Brasil
+    country_cells = notes_cells(SERVICE_COUNTRY_COLUMN)
+    city_cells = notes_cells("municipio_prestacao")
+    country_empty = country_cells is None or is_empty_cell(*country_cells)
+    if country_empty and city_cells is not None and not is_empty_cell(*city_cells):
+        service_country = BRAZIL
+    else:
+        service_country = value_of(SERVICE_COUNTRY_COLUMN, required=False) or BRAZIL
     if service_country == BRAZIL:
         service_city, service_state = value_of("municipio_prestacao")
         municipal_code = value_of("codigo_complementar_municipal")
     else:
-        reject_filled(("municipio_prestacao", "codigo_complementar_municipal"),
-                      f"a prestação é no exterior ({SERVICE_COUNTRY_COLUMN} = {COUNTRIES[service_country]}), e o portal "
-                      f"não usa município nem código complementar; apague a célula")
+        origin = " (da planilha de empresas)" if country_empty else ""
+        local_columns = ("municipio_prestacao", "codigo_complementar_municipal")
+        reject_filled(notes_origins(local_columns), local_columns,
+                      f"a prestação é no exterior ({SERVICE_COUNTRY_COLUMN} = {COUNTRIES[service_country]}{origin}), e o "
+                      f"portal não usa município nem código complementar; apague a célula")
         service_city = service_state = municipal_code = ""
 
     # Comércio exterior: o portal exige a seção quando o tomador ou o local da prestação
-    # está no exterior
+    # está no exterior. Célula a célula: a empresa pode fixar modo, vínculo e moeda, e a
+    # nota trazer só o valor em moeda estrangeira
     foreign_trade = None
     if location == LOCATION_ABROAD or service_country != BRAZIL:
         reason = ("a nota tem tomador no exterior" if location == LOCATION_ABROAD else "a prestação é no exterior") + \
             ", e o portal exige as informações de comércio exterior"
-        trade = {column: notes_value(column, True, reason) for column in FOREIGN_TRADE_COLUMNS}
+        trade = {column: value_of(column, True, reason) for column in FOREIGN_TRADE_COLUMNS}
         foreign_trade = ForeignTrade(
             service_mode=trade["modo_prestacao"], party_link=trade["vinculo_partes"], currency=trade["moeda"],
             foreign_amount=trade["valor_moeda_estrangeira"], provider_support=trade["mecanismo_apoio_prestador"],
@@ -796,7 +852,9 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
             share_with_mdic=trade["compartilhar_mdic"],
         )
     else:
-        reject_filled(FOREIGN_TRADE_COLUMNS, "só vale com tomador ou local da prestação no exterior; apague a célula")
+        # Os valores da empresa são ignorados: ela pode ter clientes no Brasil e no exterior
+        reject_filled(notes_origins(FOREIGN_TRADE_COLUMNS), FOREIGN_TRADE_COLUMNS,
+                      "só vale com tomador ou local da prestação no exterior; apague a célula")
 
     invoice = Invoice(
         issuer_cnpj=issuer_cnpj,

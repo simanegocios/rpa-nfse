@@ -12,7 +12,7 @@ from invoices import (
     COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, FOREIGN_TAKER_COLUMNS,
     FOREIGN_TRADE_COLUMNS, NIF_REASONS, PARTY_LINKS, PROVIDER_SUPPORT, SERVICE_COUNTRY_COLUMN, SERVICE_MODES,
     SHEET_NAME, TAKER_LOCATION_COLUMN, TAKER_LOCATIONS, TAKER_SUPPORT, TEMPLATE_PATH, TEMPORARY_GOODS,
-    COMPANY_WORK_SITE_COLUMNS, WORK_SITE_COLUMNS,
+    TAKER_COLUMNS, WORK_SITE_COLUMNS,
 )
 
 # O modelo de notas começa pelo que muda a cada nota, com o tomador (no Brasil, só o
@@ -28,10 +28,12 @@ INVOICE_COLUMNS = (
     SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
 )
 # O de empresas traz a razão social logo depois do CNPJ, só para a pessoa reconhecer
-# a empresa: o script não lê essa coluna. Da obra, só o CEP e o número, para quem
-# emite sempre para a mesma obra
+# a empresa: o script não lê essa coluna. Depois dos dados fixos vêm o tomador, o país
+# da prestação, o comércio exterior e a obra, para quem emite sempre para o mesmo
+# cliente ou a mesma obra
 COMPANY_TEMPLATE_COLUMNS = (
-    COMPANY_COLUMNS[0], "razao_social", *COMPANY_COLUMNS[1:], *COMPANY_WORK_SITE_COLUMNS,
+    COMPANY_COLUMNS[0], "razao_social", *COMPANY_COLUMNS[1:], *TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN,
+    *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
 )
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
@@ -125,9 +127,10 @@ FOREIGN_EXAMPLE_ROW = {
     "movimentacao_temp_bens": "Não",
     "compartilhar_mdic": "Não",
 }
-# Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota
+# Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota. O tomador
+# fica vazio: só se preenche para quem emite sempre para o mesmo cliente
 COMPANY_EXAMPLE_ROW = {
-    **{column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS},
+    **{column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS if column not in TAKER_COLUMNS},
     "razao_social": "EMPRESA EXEMPLO LTDA",
 }
 
