@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -10,6 +11,8 @@ from openpyxl import load_workbook
 from openpyxl.cell.cell import Cell
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.worksheet import Worksheet
+
+from countries import BRAZIL, COUNTRIES
 
 # Códigos aceitos no campo "Regime de apuração dos tributos no Simples Nacional"
 SIMPLES_REGIMES = {"1", "2", "3"}
@@ -39,6 +42,79 @@ WORK_SITE_COLUMNS = (
 # a mesma obra. CEP e número são herdados juntos, só quando os dois estão vazios na
 # nota, para nunca misturar o CEP de um endereço com o número de outro
 COMPANY_WORK_SITE_COLUMNS = ("obra_cep", "obra_numero")
+
+# Tomador no exterior (etapa Pessoas) e país da prestação (etapa Serviço). Também são
+# opcionais no cabeçalho e ficam só na aba Notas: cada nota tem o seu tomador.
+# localizacao_tomador vazia = Brasil, o comportamento de antes
+TAKER_LOCATION_COLUMN = "localizacao_tomador"
+FOREIGN_TAKER_COLUMNS = (
+    "nome_tomador", "logradouro_tomador", "numero_tomador", "complemento_tomador", "bairro_tomador",
+    "cidade_tomador", "codigo_postal", "regiao_tomador", "pais_tomador", "motivo_nao_nif",
+)
+# Opcionais mesmo com tomador no exterior (no portal, sem "*")
+OPTIONAL_FOREIGN_TAKER_COLUMNS = ("complemento_tomador",)
+SERVICE_COUNTRY_COLUMN = "pais_prestacao"
+# Seção "Informações para Comércio Exterior": exigida quando o tomador ou o local da
+# prestação está no exterior. Só na aba Notas: vínculo e moeda dependem do cliente
+FOREIGN_TRADE_COLUMNS = (
+    "modo_prestacao", "vinculo_partes", "moeda", "valor_moeda_estrangeira",
+    "mecanismo_apoio_prestador", "mecanismo_apoio_tomador", "movimentacao_temp_bens", "compartilhar_mdic",
+)
+
+# Opções das listas do portal: texto exibido -> value da <option> (ou do radio). A
+# planilha usa o texto; o navegador seleciona pelo value, que não muda com a grafia
+LOCATION_BRAZIL, LOCATION_ABROAD, LOCATION_NOT_INFORMED = "1", "2", "0"
+TAKER_LOCATIONS = {"Brasil": LOCATION_BRAZIL, "Exterior": LOCATION_ABROAD, "Não informado": LOCATION_NOT_INFORMED}
+NIF_REASONS = {"Dispensado do NIF": "1", "Não exigência do NIF": "2"}
+SERVICE_MODES = {
+    "Transfronteiriço": "1", "Consumo no Brasil": "2", "Movimento Temporário de Pessoas Físicas": "3",
+    "Consumo no Exterior": "4",
+}
+PARTY_LINKS = {
+    "Sem vínculo com o tomador/ Prestador": "0", "Controlada": "1", "Controladora": "2", "Coligada": "3",
+    "Matriz": "4", "Filial ou sucursal": "5", "Outro vínculo": "6", "Desconhecido": "9",
+}
+PROVIDER_SUPPORT = {
+    "Nenhum": "1",
+    "ACC - Adiantamento sobre Contrato de Câmbio – Redução a Zero do IR e do IOF": "2",
+    "ACE – Adiantamento sobre Cambiais Entregues - Redução a Zero do IR e do IOF": "3",
+    "BNDES-Exim Pós-Embarque – Serviços": "4",
+    "BNDES-Exim Pré-Embarque - Serviços": "5",
+    "FGE - Fundo de Garantia à Exportação": "6",
+    "PROEX - Equalização": "7",
+    "PROEX - Financiamento": "8",
+}
+TAKER_SUPPORT = {
+    "Nenhum": "1",
+    "Adm.Pública e Repr.Internacional": "2",
+    "Alugueis e Arrend.Mercantil de maquinas, equip., embarc.e aeronaves": "3",
+    "Arrendamento Mercantil de aeronave para empresa de transporte aéreo público": "4",
+    "Comissão a agentes externos na exportação": "5",
+    "Despesas de armazenagem, mov.e transporte de carga no exterior": "6",
+    "Eventos FIFA(subsidiária)": "7",
+    "Eventos FIFA": "8",
+    "Fretes, arrendamentos de embarcações ou aeronaves e outros": "9",
+    "Material Aeronáutico": "10",
+    "Promoção de Bens no Exterior": "11",
+    "Promoção de Dest.Turísticos Brasileiros": "12",
+    "Promoção do Brasil no Exterior": "13",
+    "Promoção Serviços no Exterior": "14",
+    "RECINE": "15",
+    "RECOPA": "16",
+    "Registro e Manutenção de marcas, patentes e cultivares": "17",
+    "REICOMP": "18",
+    "REIDI": "19",
+    "REPENEC": "20",
+    "REPES": "21",
+    "RETAERO": "22",
+    "RETID": "23",
+    "Royalties, Assistência Técnica, Científica e Assemelhados": "24",
+    "Serviços de avaliação da conformidade vinculados aos Acordos da OMC": "25",
+    "ZPE": "26",
+}
+TEMPORARY_GOODS = {
+    "Não": "1", "Vinculada - Declaração de Importação": "2", "Vinculada - Declaração de Exportação": "3",
+}
 
 # Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
 # vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
@@ -87,25 +163,68 @@ class WorkSite:
 
 
 @dataclass
+class ForeignTaker:
+    # Tomador no exterior sem NIF; os códigos são os values das listas do portal
+    name: str
+    street: str
+    number: str
+    complement: str  # opcional; vazio = não preencher
+    district: str
+    city: str
+    postal_code: str  # texto livre: o código postal estrangeiro não tem formato fixo
+    region: str  # estado, província ou região
+    country: str  # código ISO alfa-2, ex.: US
+    nif_reason: str  # value de NIF_REASONS
+
+    def key(self) -> str:
+        # Identifica o tomador no registro de notas emitidas (não há documento)
+        return f"{self.country} | {self.name}"
+
+
+@dataclass
+class ForeignTrade:
+    # Seção "Informações para Comércio Exterior"; os códigos são os values do portal
+    service_mode: str
+    party_link: str
+    currency: str  # código numérico ISO 4217 com 3 dígitos, ex.: 840 (dólar americano)
+    foreign_amount: Decimal  # valor do serviço na moeda estrangeira
+    provider_support: str
+    taker_support: str
+    temporary_goods: str
+    share_with_mdic: bool
+
+
+@dataclass
 class Invoice:
     # Uma linha da planilha = uma NFS-e a emitir
     issuer_cnpj: str
     competence_date: str  # dd/mm/aaaa, formato do campo DataCompetencia
     ibs_cbs_info: bool  # "Sim"/"Não": preencher informações de IBS/CBS
     simples_regime: str  # 1, 2 ou 3 (value do <select> no portal)
-    taker_document: str
-    service_city: str  # município de prestação, sem a UF (é o texto digitado na busca)
+    taker_document: str  # vazio quando o tomador está no exterior ou não é informado
+    service_city: str  # município de prestação, sem a UF (é o texto digitado na busca); vazio fora do Brasil
     service_state: str  # UF do município, usada para escolher o resultado exato
     service_code: str  # código de tributação nacional, ex.: 04.12.01
-    municipal_code: str  # código complementar municipal, ex.: 04.12.01.001
+    municipal_code: str  # código complementar municipal, ex.: 04.12.01.001; vazio fora do Brasil
     nbs_code: str  # código NBS só com os dígitos, ex.: 123012200; vazio se a nota não tiver
     description: str
     amount: Decimal
     iss_withheld: bool  # "Sim"/"Não": há retenção do ISSQN pelo tomador/intermediário
     simples_rate: Decimal  # alíquota do Simples Nacional em %, ex.: 8,79
     work_site: WorkSite | None = None  # endereço da obra; None = nota sem obra
+    taker_location: str = LOCATION_BRAZIL  # value de TAKER_LOCATIONS
+    foreign_taker: ForeignTaker | None = None  # só com taker_location = LOCATION_ABROAD
+    service_country: str = BRAZIL  # país da prestação (código ISO alfa-2)
+    foreign_trade: ForeignTrade | None = None  # exigido com tomador ou prestação no exterior
     # Algum campo veio da planilha de empresas (só para o resumo; fora da comparação)
     from_companies: bool = field(default=False, compare=False)
+
+    @property
+    def taker_label(self) -> str:
+        # Identifica o tomador nas mensagens: o documento ou, sem ele, o nome e o país
+        if self.foreign_taker:
+            return f"{self.foreign_taker.name} ({COUNTRIES[self.foreign_taker.country]})"
+        return self.taker_document or "tomador não informado"
 
 
 # O Excel não converte o que já está na célula ao mudar o formato para Texto: o valor
@@ -261,6 +380,58 @@ def parse_street_number(value: object) -> str:
     return parse_text(value)
 
 
+def normalize_text(text: str) -> str:
+    # Remove acentos, ignora maiúsculas/minúsculas e trata hífen, travessão e apóstrofo
+    # como espaço: "São João del-Rei" e "sao joao del rei" ficam iguais
+    without_accents = "".join(
+        c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)
+    )
+    return " ".join(re.sub(r"[-–—'’]", " ", without_accents).casefold().split())
+
+
+def choice_parser(options: dict[str, str]) -> Callable[[object], str]:
+    # Opção de uma lista do portal, escrita como aparece na tela (sem diferenciar acento
+    # nem caixa); devolve o value da opção, que é o que o navegador seleciona
+    by_text = {normalize_text(text): code for text, code in options.items()}
+
+    def parse(value: object) -> str:
+        code = by_text.get(normalize_text(parse_text(value)))
+        if code is None:
+            raise ValueError(f"opção inválida: {value!r} (use uma de: {'; '.join(options)})")
+        return code
+    return parse
+
+
+def country_parser(allow_brazil: bool) -> Callable[[object], str]:
+    # País pelo nome como no portal ("Estados Unidos") ou pelo código de 2 letras ("US");
+    # devolve o código, que é o value da lista de países
+    names = {normalize_text(name): code for code, name in COUNTRIES.items()}
+    if allow_brazil:
+        names[normalize_text("Brasil")] = BRAZIL
+
+    def parse(value: object) -> str:
+        text = parse_text(value)
+        code = text.upper() if text.upper() in COUNTRIES or (allow_brazil and text.upper() == BRAZIL) else names.get(normalize_text(text))
+        if code is None:
+            hint = "" if allow_brazil or normalize_text(text) != "brasil" else "; para tomador no Brasil, use Brasil em localizacao_tomador"
+            raise ValueError(f"país inválido: {value!r} (use o nome como aparece no portal, ex.: Estados Unidos, "
+                             f"ou o código de 2 letras, ex.: US){hint}")
+        return code
+    return parse
+
+
+def parse_currency_code(value: object) -> str:
+    # Código numérico ISO 4217, sempre com 3 dígitos (840 = dólar americano, 978 = euro).
+    # Completar com zeros é seguro aqui, ao contrário dos documentos: o código nunca tem
+    # outro tamanho, então 32 só pode ser 032 (peso argentino)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    text = str(value) if isinstance(value, int) else parse_text(value)
+    if not re.fullmatch(r"\d{1,3}", text):
+        raise ValueError(f"moeda inválida: {value!r} (use o código numérico de 3 dígitos, ex.: 840 para dólar, 978 para euro)")
+    return text.zfill(3)
+
+
 def document_text(value: object) -> str:
     # Documento em célula numérica já perdeu os zeros à esquerda. Não completa com
     # zeros: 11 dígitos podem ser um CPF ou um CNPJ cortado, e errar emitiria uma
@@ -345,7 +516,10 @@ def read_field(cell: Cell, formula_cell: Cell, column: str, parser: Callable[[ob
     # Aplica o parser na célula e, em caso de erro, informa a linha e a coluna
     # (source identifica a planilha quando não é a de notas)
     try:
-        return parser(read_cell(cell, formula_cell, required, allow_dash))
+        value = read_cell(cell, formula_cell, required, allow_dash)
+        # Opcional vazio (ou "-") continua vazio, sem passar pelo parser: assim as listas
+        # fechadas não precisam aceitar o vazio como opção
+        return value if value == "" else parser(value)
     except ValueError as error:
         raise InvoiceReadError(f"{source}Linha {cell.row}, coluna {cell.column_letter} ({column}): {error}") from error
 
@@ -363,6 +537,19 @@ PARSERS: dict[str, Callable[[object], object]] = {
     "iss_retido": parse_yes_no,
     "obra_cep": parse_postal_code,
     "obra_numero": parse_street_number,
+    TAKER_LOCATION_COLUMN: choice_parser(TAKER_LOCATIONS),
+    "numero_tomador": parse_street_number,
+    "pais_tomador": country_parser(allow_brazil=False),
+    "motivo_nao_nif": choice_parser(NIF_REASONS),
+    SERVICE_COUNTRY_COLUMN: country_parser(allow_brazil=True),
+    "modo_prestacao": choice_parser(SERVICE_MODES),
+    "vinculo_partes": choice_parser(PARTY_LINKS),
+    "moeda": parse_currency_code,
+    "valor_moeda_estrangeira": parse_two_decimals,
+    "mecanismo_apoio_prestador": choice_parser(PROVIDER_SUPPORT),
+    "mecanismo_apoio_tomador": choice_parser(TAKER_SUPPORT),
+    "movimentacao_temp_bens": choice_parser(TEMPORARY_GOODS),
+    "compartilhar_mdic": parse_yes_no,
 }
 
 
@@ -525,27 +712,112 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
             reason = f"e está vazia também em {companies.path} (linha {companies.line(issuer_cnpj)})"
         raise InvoiceReadError(f"{position} {reason}")
 
+    def notes_cells(column: str) -> tuple[Cell, Cell] | None:
+        index = header.get(column)
+        return None if index is None else (row[index], formula_row[index])
+
+    def notes_value(column: str, required: bool, reason: str = ""):
+        # Colunas só da aba Notas e opcionais no cabeçalho (tomador no exterior, país da
+        # prestação, comércio exterior); reason diz por que a coluna é exigida nesta nota
+        cells = notes_cells(column)
+        if cells is None:
+            if required:
+                raise InvoiceReadError(f"Linha {row[0].row} ({column}): a coluna não está na aba {SHEET_NAME}, mas {reason}")
+            return ""
+        return read_field(*cells, column, column_parser(column, cells[0]), required)
+
+    def reject_filled(columns: tuple[str, ...], reason: str):
+        # Célula preenchida que esta nota não usaria: recusa em vez de ignorar, para não
+        # emitir uma nota diferente da que a pessoa está vendo na planilha ("-" vale como vazio)
+        for column in columns:
+            cells = notes_cells(column)
+            if cells is None or is_empty_cell(*cells):
+                continue
+            if isinstance(cells[0].value, str) and cells[0].value.strip() == EXPLICIT_EMPTY:
+                continue
+            raise InvoiceReadError(f"Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): {reason}")
+
     # O CNPJ vem primeiro: é ele que escolhe a linha da empresa
     issuer_cnpj = value_of("cnpj_emissor")
     if companies:
         companies.check(issuer_cnpj)
-    service_city, service_state = value_of("municipio_prestacao")
+
+    # Tomador: no Brasil é identificado pelo CPF/CNPJ (o portal traz o nome); no exterior,
+    # sem NIF, pelo nome e pelo endereço. nome_tomador sempre existiu nas planilhas
+    # antigas e continua ignorado fora do exterior
+    location = notes_value(TAKER_LOCATION_COLUMN, required=False) or LOCATION_BRAZIL
+    other_taker_columns = tuple(column for column in FOREIGN_TAKER_COLUMNS if column != "nome_tomador")
+    foreign_taker = None
+    if location == LOCATION_BRAZIL:
+        taker_document = value_of("documento_tomador")
+        reject_filled(other_taker_columns, "só vale com tomador no exterior (localizacao_tomador = Exterior); apague a célula")
+    elif location == LOCATION_ABROAD:
+        reject_filled(("documento_tomador",), "tomador no exterior com NIF ainda não é suportado; para tomador sem NIF, deixe a célula vazia")
+        taker_document = ""
+        reason = "a nota tem tomador no exterior (localizacao_tomador = Exterior)"
+        taker = {column: notes_value(column, column not in OPTIONAL_FOREIGN_TAKER_COLUMNS, reason)
+                 for column in FOREIGN_TAKER_COLUMNS}
+        foreign_taker = ForeignTaker(
+            name=taker["nome_tomador"], street=taker["logradouro_tomador"], number=taker["numero_tomador"],
+            complement=taker["complemento_tomador"], district=taker["bairro_tomador"], city=taker["cidade_tomador"],
+            postal_code=taker["codigo_postal"], region=taker["regiao_tomador"], country=taker["pais_tomador"],
+            nif_reason=taker["motivo_nao_nif"],
+        )
+    else:
+        # Tomador não informado: lido aqui, mas o preenchimento ainda não é suportado (main.py)
+        reject_filled(("documento_tomador", *other_taker_columns), "a nota não informa o tomador "
+                      "(localizacao_tomador = Não informado); apague a célula")
+        taker_document = ""
+
+    # Local da prestação: no Brasil, município e código complementar como antes. Com país
+    # estrangeiro o portal desativa o município e não carrega o código complementar, então
+    # os valores da planilha de empresas são ignorados e os da aba Notas recusados
+    service_country = notes_value(SERVICE_COUNTRY_COLUMN, required=False) or BRAZIL
+    if service_country == BRAZIL:
+        service_city, service_state = value_of("municipio_prestacao")
+        municipal_code = value_of("codigo_complementar_municipal")
+    else:
+        reject_filled(("municipio_prestacao", "codigo_complementar_municipal"),
+                      f"a prestação é no exterior ({SERVICE_COUNTRY_COLUMN} = {COUNTRIES[service_country]}), e o portal "
+                      f"não usa município nem código complementar; apague a célula")
+        service_city = service_state = municipal_code = ""
+
+    # Comércio exterior: o portal exige a seção quando o tomador ou o local da prestação
+    # está no exterior
+    foreign_trade = None
+    if location == LOCATION_ABROAD or service_country != BRAZIL:
+        reason = ("a nota tem tomador no exterior" if location == LOCATION_ABROAD else "a prestação é no exterior") + \
+            ", e o portal exige as informações de comércio exterior"
+        trade = {column: notes_value(column, True, reason) for column in FOREIGN_TRADE_COLUMNS}
+        foreign_trade = ForeignTrade(
+            service_mode=trade["modo_prestacao"], party_link=trade["vinculo_partes"], currency=trade["moeda"],
+            foreign_amount=trade["valor_moeda_estrangeira"], provider_support=trade["mecanismo_apoio_prestador"],
+            taker_support=trade["mecanismo_apoio_tomador"], temporary_goods=trade["movimentacao_temp_bens"],
+            share_with_mdic=trade["compartilhar_mdic"],
+        )
+    else:
+        reject_filled(FOREIGN_TRADE_COLUMNS, "só vale com tomador ou local da prestação no exterior; apague a célula")
+
     invoice = Invoice(
         issuer_cnpj=issuer_cnpj,
         competence_date=value_of("data_competencia"),
         ibs_cbs_info=value_of("info_ibs_cbs"),
         simples_regime=value_of("regime_simples"),
-        taker_document=value_of("documento_tomador"),
+        taker_document=taker_document,
         service_city=service_city,
         service_state=service_state,
         service_code=value_of("codigo_tributacao_nacional"),
-        municipal_code=value_of("codigo_complementar_municipal"),
+        municipal_code=municipal_code,
         nbs_code=value_of("codigo_nbs"),
         description=value_of("descricao_do_servico"),
         amount=value_of("valor"),
         iss_withheld=value_of("iss_retido"),
         simples_rate=value_of("aliquota_simples"),
         work_site=parse_work_site(row, formula_row, header, companies, issuer_cnpj),
+        taker_location=location,
+        foreign_taker=foreign_taker,
+        service_country=service_country,
+        foreign_trade=foreign_trade,
     )
     invoice.from_companies = from_companies or bool(invoice.work_site and invoice.work_site.from_companies)
     return invoice

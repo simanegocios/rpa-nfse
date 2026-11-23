@@ -1,6 +1,4 @@
 import os
-import re
-import unicodedata
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable
@@ -12,7 +10,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
-from invoices import Invoice, load_invoices
+from countries import BRAZIL
+from invoices import LOCATION_ABROAD, LOCATION_BRAZIL, Invoice, load_invoices, normalize_text
 
 # Carrega as variáveis de ambiente do arquivo .env (certificado, senha, etc.)
 load_dotenv()
@@ -80,6 +79,18 @@ def select_chosen_by_text(page: Page, select_id: str, text: str):
     select_chosen(page, select_id, option.get_attribute("value"))
 
 
+def select_chosen_option(page: Page, select_id: str, value: str):
+    # Como select_chosen, mas confere antes que a opção existe: o jQuery aceita um value
+    # inexistente sem erro e deixaria o campo em "Selecione...", o que só apareceria ao avançar.
+    # A espera também cobre a troca de etapa: o "Avançar" anterior não espera a página nova
+    try:
+        page.locator(f'#{select_id} option[value="{value}"]').wait_for(state="attached", timeout=15_000)
+    except PlaywrightTimeoutError:
+        options = page.locator(f"#{select_id} option").all_inner_texts()
+        raise ValueError(f"A opção {value!r} não existe em #{select_id}; opções do portal: {', '.join(options) or 'nenhuma'}") from None
+    select_chosen(page, select_id, value)
+
+
 def search_select2(page: Page, select_id: str, query: str) -> Locator:
     # Campos select2 buscam as opções no servidor: abre a lista, digita a busca
     # e espera a resposta (requisição com "_type=query") antes de ler os resultados
@@ -88,15 +99,6 @@ def search_select2(page: Page, select_id: str, query: str) -> Locator:
         page.locator(".select2-container--open .select2-search__field").fill(query)
     page.locator(".select2-container--open .loading-results").wait_for(state="detached")
     return page.locator(".select2-container--open .select2-results__option--selectable")
-
-
-def normalize_text(text: str) -> str:
-    # Remove acentos, ignora maiúsculas/minúsculas e trata hífen e apóstrofo
-    # como espaço: "São João del-Rei" e "sao joao del rei" ficam iguais
-    without_accents = "".join(
-        c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)
-    )
-    return " ".join(re.sub(r"[-'’]", " ", without_accents).casefold().split())
 
 
 def pick_select2_option(options: Locator, matches: Callable[[str], bool], description: str):
@@ -158,26 +160,89 @@ def fill_people_step(page: Page, invoice: Invoice):
     if page.locator('input[name="PreencherInfoIBSCBS"]:checked').count() == 0:
         answer_ibs_cbs(page, invoice)
     select_chosen(page, "SimplesNacional_RegimeApuracaoTributosSN", invoice.simples_regime)
-    # O nome do tomador é somente leitura: o portal preenche a partir da busca do CPF/CNPJ
-    page.locator("#Tomador_Inscricao").fill(invoice.taker_document)
-    page.locator("#btn_Tomador_Inscricao_pesquisar").click()
-    page.wait_for_function("() => document.querySelector('#Tomador_Nome').value !== ''")
+    if invoice.taker_location == LOCATION_BRAZIL:
+        # "Brasil" já vem marcado. O nome do tomador é somente leitura: o portal
+        # preenche a partir da busca do CPF/CNPJ
+        page.locator("#Tomador_Inscricao").fill(invoice.taker_document)
+        page.locator("#btn_Tomador_Inscricao_pesquisar").click()
+        page.wait_for_function("() => document.querySelector('#Tomador_Nome').value !== ''")
+    elif invoice.taker_location == LOCATION_ABROAD:
+        fill_foreign_taker(page, invoice)
+    else:
+        # Sem tomador o portal muda as etapas seguintes, e isso ainda não foi mapeado
+        raise NotImplementedError("localizacao_tomador = Não informado ainda não é suportado")
+    # O portal carrega os dados do emitente em segundo plano (RecuperarInfoEstabelecimento).
+    # Avançar antes da resposta devolve a etapa com "Não foi possível recuperar informações
+    # do contribuinte"; no Brasil a busca do CPF/CNPJ dava esse tempo, no exterior não
+    page.wait_for_load_state("networkidle")
     page.get_by_role("button", name="Avançar").click()
 
 
+def fill_foreign_taker(page: Page, invoice: Invoice):
+    # Tomador no exterior sem NIF: nome e endereço digitados (não há busca de documento)
+    taker = invoice.foreign_taker
+    check_radio(page, "Tomador.LocalDomicilio", LOCATION_ABROAD)
+    # A pergunta do NIF e o motivo só são habilitados depois da resposta anterior
+    page.locator('input[name="Tomador.NIFInformado"]:enabled').first.wait_for(state="attached")
+    check_radio(page, "Tomador.NIFInformado", "0")
+    page.locator("#Tomador_MotivoNaoInformacaoNIF:enabled").wait_for(state="attached")
+    select_chosen_option(page, "Tomador_MotivoNaoInformacaoNIF", taker.nif_reason)
+    page.locator("#Tomador_Nome").fill(taker.name)
+    page.locator("#Tomador_EnderecoExterior_Logradouro").fill(taker.street)
+    page.locator("#Tomador_EnderecoExterior_Numero").fill(taker.number)
+    if taker.complement:
+        page.locator("#Tomador_EnderecoExterior_Complemento").fill(taker.complement)
+    page.locator("#Tomador_EnderecoExterior_Bairro").fill(taker.district)
+    page.locator("#Tomador_EnderecoExterior_Cidade").fill(taker.city)
+    page.locator("#Tomador_EnderecoExterior_CodigoEnderecamentoPostal").fill(taker.postal_code)
+    page.locator("#Tomador_EnderecoExterior_EstadoProvinciaRegiao").fill(taker.region)
+    select_chosen_option(page, "Tomador_EnderecoExterior_CodigoPais", taker.country)
+
+
 def fill_service_step(page: Page, invoice: Invoice):
-    select_city(page, "LocalPrestacao_CodigoMunicipioPrestacao", invoice.service_city, invoice.service_state)
+    if invoice.service_country == BRAZIL:
+        select_city(page, "LocalPrestacao_CodigoMunicipioPrestacao", invoice.service_city, invoice.service_state)
+    else:
+        # O país vem como Brasil; outro país desativa o município de prestação
+        select_chosen_option(page, "LocalPrestacao_CodigoPaisPrestacao", invoice.service_country)
+        page.locator("#LocalPrestacao_CodigoMunicipioPrestacao:disabled").wait_for(state="attached")
     select_select2(page, "ServicoPrestado_CodigoTributacaoNacional", invoice.service_code, invoice.service_code)
-    # O código complementar só é carregado depois do código de tributação nacional
-    select_chosen_by_text(page, "ServicoPrestado_CodigoComplementarMunicipal", invoice.municipal_code)
-    # Imunidade, exportação ou não incidência: "Não"
+    # O código complementar só é carregado depois do código de tributação nacional; com
+    # prestação no exterior o portal não carrega a lista (a nota sai com o sufixo .000)
+    if invoice.municipal_code:
+        select_chosen_by_text(page, "ServicoPrestado_CodigoComplementarMunicipal", invoice.municipal_code)
+    # Imunidade, exportação ou não incidência: "Não". Com tomador ou prestação no
+    # exterior, é esta resposta que mostra a seção de comércio exterior
     page.locator("#pnlServicoPrestado").get_by_text("Não", exact=True).click()
     # Opcional: o portal encontra o código NBS só pelos dígitos, sem os pontos
     if invoice.nbs_code:
         select_chosen_by_text(page, "ServicoPrestado_CodigoNBS", invoice.nbs_code)
     page.locator("#ServicoPrestado_Descricao").fill(invoice.description)
+    fill_foreign_trade(page, invoice)
     fill_work_site(page, invoice)
     page.get_by_role("button", name="Avançar").click()
+
+
+def fill_foreign_trade(page: Page, invoice: Invoice):
+    # Seção "Informações para Comércio Exterior": o portal a exige quando o tomador ou o
+    # local da prestação está no exterior (invoices.py só cria foreign_trade nesses casos)
+    trade = invoice.foreign_trade
+    if trade is None:
+        return
+    panel = page.locator("#pnlComercioExterior")
+    try:
+        panel.wait_for(state="visible", timeout=10_000)
+    except PlaywrightTimeoutError:
+        raise ValueError(f"Nota para {invoice.taker_label}: o portal não mostrou a seção \"Informações para "
+                         f"Comércio Exterior\"; confira localizacao_tomador e pais_prestacao") from None
+    select_chosen_option(page, "ComercioExterior_ModoPrestacao", trade.service_mode)
+    select_chosen_option(page, "ComercioExterior_VinculoPrestacao", trade.party_link)
+    page.locator("#ComercioExterior_TipoMoeda").fill(trade.currency)
+    page.locator("#ComercioExterior_ValorServicoMoedaEstrangeira").fill(format_decimal(trade.foreign_amount))
+    select_chosen_option(page, "ComercioExterior_MecanismoApoioPrestador", trade.provider_support)
+    select_chosen_option(page, "ComercioExterior_MecanismoApoioTomador", trade.taker_support)
+    select_chosen_option(page, "ComercioExterior_MovimentacaoTempBens", trade.temporary_goods)
+    check_radio(page, "ComercioExterior.CompartilharComMDIC", "1" if trade.share_with_mdic else "0")
 
 
 def fill_work_site(page: Page, invoice: Invoice):
@@ -196,7 +261,7 @@ def fill_work_site(page: Page, invoice: Invoice):
         # A obra pode ter vindo da planilha de empresas sem a pessoa perceber
         hint = (" (a obra veio da planilha de empresas; para uma nota sem obra, escreva \"-\" em obra_cep)"
                 if work_site.from_companies else "")
-        raise ValueError(f"Nota para {invoice.taker_document}: a planilha tem endereço de obra, mas o código "
+        raise ValueError(f"Nota para {invoice.taker_label}: a planilha tem endereço de obra, mas o código "
                          f"{invoice.service_code} não libera a seção \"Informações para Obra\" no portal{hint}")
     panel.get_by_text("Endereço no Brasil", exact=True).click()
     # O portal busca o CEP ao sair do campo e preenche município, bairro e logradouro
@@ -205,7 +270,7 @@ def fill_work_site(page: Page, invoice: Invoice):
     try:
         page.wait_for_function("() => document.querySelector('#Obra_NomeMunicipio').value !== ''", timeout=15_000)
     except PlaywrightTimeoutError:
-        raise ValueError(f"Nota para {invoice.taker_document}: o portal não encontrou o CEP da obra "
+        raise ValueError(f"Nota para {invoice.taker_label}: o portal não encontrou o CEP da obra "
                          f"{work_site.postal_code}; confira a coluna obra_cep") from None
     if work_site.street:
         # Planilha vence o CEP (bairro e logradouro sempre vêm juntos, ver parse_work_site)
@@ -213,7 +278,7 @@ def fill_work_site(page: Page, invoice: Invoice):
         page.locator("#Obra_Logradouro").fill(work_site.street)
     elif not page.locator("#Obra_Bairro").input_value() or not page.locator("#Obra_Logradouro").input_value():
         # CEP genérico (um só para a cidade toda) não traz bairro nem logradouro
-        raise ValueError(f"Nota para {invoice.taker_document}: o CEP {work_site.postal_code} não trouxe bairro e "
+        raise ValueError(f"Nota para {invoice.taker_label}: o CEP {work_site.postal_code} não trouxe bairro e "
                          f"logradouro; preencha obra_bairro e obra_logradouro na planilha")
     page.locator("#Obra_Numero").fill(work_site.number)
     if work_site.complement:
@@ -233,6 +298,13 @@ def fill_values_step(page: Page, invoice: Invoice):
         # Com retenção, o portal pede quem retém; esses campos ainda não foram mapeados
         raise NotImplementedError("iss_retido = Sim ainda não é suportado")
     check_radio(page, "ISSQN.HaRetencao", "0")
+    # Será aplicado algum tipo de Dedução/Redução à base de cálculo do ISSQN? "Não".
+    # Com Simples Nacional o portal costuma travar a pergunta já respondida, mas para
+    # alguns serviços (ex.: 17.06.01 na produção) ela vem habilitada e sem resposta, e o
+    # "Avançar" não sai da etapa. Dedução/redução não é suportada
+    deduction = page.locator('input[name="ISSQN.HaDeducaoReducao"][value="0"]')
+    if deduction.count() and deduction.is_enabled():
+        check_radio(page, "ISSQN.HaDeducaoReducao", "0")
     # Seção - Outros tributos
     # Situação Tributária do PIS/COFINS: "00 - Nenhum"
     select_chosen(page, "TributacaoFederal_PISCofins_SituacaoTributaria", "0")
@@ -291,7 +363,7 @@ def main():
     for invoice, entry in emitted:
         work_site = f" | obra {invoice.work_site.key()}" if invoice.work_site else ""
         print(f"Pulando (registrada como {entry['status']!r} em {entry['emitted_at']}): "
-              f"{invoice.taker_document} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}{work_site}")
+              f"{invoice.taker_label} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}{work_site}")
     if emitted:
         print(f"{len(emitted)} nota(s) já registrada(s) em {EMISSION_LOG_PATH}; {len(pending)} a emitir")
     if suspects:
@@ -299,7 +371,7 @@ def main():
         # municipal: quase sempre o código mudou na planilha de empresas e uma planilha
         # antiga rodou de novo. Emitir seria definitivo, então para antes do navegador
         for invoice, entry in suspects:
-            print(f"Possível duplicata: {invoice.taker_document} | {invoice.competence_date} | "
+            print(f"Possível duplicata: {invoice.taker_label} | {invoice.competence_date} | "
                   f"R$ {format_decimal(invoice.amount)} | código {invoice.municipal_code}, mas o registro tem "
                   f"código {entry['municipal_code']} ({entry['status']!r} em {entry['emitted_at']})")
         raise SystemExit(
@@ -354,14 +426,14 @@ def main():
                     # O clique em emitir pode ter funcionado mesmo sem a mensagem de
                     # sucesso: registra como "a confirmar" para não emitir de novo
                     emission_log.record(invoice, STATUS_UNCONFIRMED)
-                    print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_document}. Ela foi registrada "
+                    print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_label}. Ela foi registrada "
                           f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
                     raise
                 emission_log.record(invoice, STATUS_EMITTED)
                 try:
                     print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
                 except BaseException:
-                    print(f"A nota para {invoice.taker_document} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
+                    print(f"A nota para {invoice.taker_label} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
                     raise
 
             context.close()
