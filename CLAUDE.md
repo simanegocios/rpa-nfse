@@ -19,6 +19,10 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # Recriar os modelos solicitacoes/notas.exemplo.xlsx e solicitacoes/empresas.exemplo.xlsx
 .venv\Scripts\python.exe build_templates.py
 
+# Conferir todos os certificados do mapa, sem navegador: arquivo, senha,
+# CNPJ e validade (sai com código 1 se algum tiver problema)
+.venv\Scripts\python.exe check_certificates.py
+
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
 
