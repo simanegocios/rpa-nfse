@@ -136,7 +136,7 @@ FOREIGN_EXAMPLE_ROW = {
     "movimentacao_temp_bens": "Não",
     "compartilhar_mdic": "Não",
 }
-# Nota com o ISS retido pelo tomador: quem retém e a alíquota do ISS retido (2% a 5%)
+# Nota com o ISS retido pelo tomador: quem retém e a alíquota do ISS retido (1,8% a 5%)
 ISS_WITHHELD_EXAMPLE_ROW = {
     **EXAMPLE_ROW,
     "valor": Decimal("500.00"),

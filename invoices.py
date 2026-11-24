@@ -116,8 +116,9 @@ TEMPORARY_GOODS = {
 # Radio ISSQN.TipoRetencao; os values são os do tpRetISSQN do XML (1 = não retido)
 WITHHELD_BY_TAKER, WITHHELD_BY_INTERMEDIARY = "2", "3"
 ISS_WITHHELD_BY = {"Tomador": WITHHELD_BY_TAKER, "Intermediário": WITHHELD_BY_INTERMEDIARY}
-# Alíquota do ISS: mínima de 2% e máxima de 5% (LC 116/2003, arts. 8º-A e 8º, II)
-ISS_RATE_RANGE = (Decimal("2"), Decimal("5"))
+# Faixa aceita para a alíquota do ISS retido. O máximo é o da LC 116/2003 (art. 8º, II).
+# O mínimo fica abaixo dos 2% da lei (art. 8º-A) para aceitar alíquotas menores
+ISS_RATE_RANGE = (Decimal("1.8"), Decimal("5"))
 
 # Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
 # vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
@@ -343,7 +344,8 @@ def parse_iss_rate(value: object, is_percent_format: bool = False) -> Decimal:
     low, high = ISS_RATE_RANGE
     if not low <= rate <= high:
         hint = " (se quis dizer {0}%, formate a célula como %)".format(rate * 100) if rate < 1 else ""
-        raise ValueError(f"alíquota do ISS inválida: {rate}% (a alíquota do ISS vai de 2% a 5%, ex.: 2,00){hint}")
+        raise ValueError(f"alíquota do ISS inválida: {rate}% (use de {str(low).replace('.', ',')}% a {high}%, "
+                         f"ex.: 2,00){hint}")
     return rate
 
 
