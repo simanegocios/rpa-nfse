@@ -55,6 +55,9 @@ FOREIGN_TRADE_COLUMNS = (
     "modo_prestacao", "vinculo_partes", "moeda", "valor_moeda_estrangeira",
     "mecanismo_apoio_prestador", "mecanismo_apoio_tomador", "movimentacao_temp_bens", "compartilhar_mdic",
 )
+# Retenção do ISSQN: só com iss_retido = Sim. Opcionais no cabeçalho (planilhas antigas
+# continuam valendo) e herdadas de Empresas célula a célula, como o comércio exterior
+ISS_WITHHOLDING_COLUMNS = ("iss_retido_por", "aliquota_iss_retido")
 
 # Opções das listas do portal: texto exibido -> value da <option> (ou do radio). A
 # planilha usa o texto; o navegador seleciona pelo value, que não muda com a grafia
@@ -110,6 +113,11 @@ TAKER_SUPPORT = {
 TEMPORARY_GOODS = {
     "Não": "1", "Vinculada - Declaração de Importação": "2", "Vinculada - Declaração de Exportação": "3",
 }
+# Radio ISSQN.TipoRetencao; os values são os do tpRetISSQN do XML (1 = não retido)
+WITHHELD_BY_TAKER, WITHHELD_BY_INTERMEDIARY = "2", "3"
+ISS_WITHHELD_BY = {"Tomador": WITHHELD_BY_TAKER, "Intermediário": WITHHELD_BY_INTERMEDIARY}
+# Alíquota do ISS: mínima de 2% e máxima de 5% (LC 116/2003, arts. 8º-A e 8º, II)
+ISS_RATE_RANGE = (Decimal("2"), Decimal("5"))
 
 # Colunas que mudam a cada nota e por isso ficam só na aba Notas. As demais podem
 # vir da planilha de empresas (COMPANIES_PATH) quando a célula da nota está vazia
@@ -123,7 +131,10 @@ COMPANY_COLUMNS = ("cnpj_emissor", *INHERITABLE_COLUMNS)
 TAKER_COLUMNS = (TAKER_LOCATION_COLUMN, "documento_tomador", *FOREIGN_TAKER_COLUMNS)
 # Opcionais no cabeçalho de Empresas: tomador e obra (em bloco), país da prestação e
 # comércio exterior (célula a célula)
-COMPANY_OPTIONAL_COLUMNS = (*TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS)
+COMPANY_OPTIONAL_COLUMNS = (*TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *ISS_WITHHOLDING_COLUMNS,
+                            *WORK_SITE_COLUMNS)
+# Colunas opcionais no cabeçalho herdadas célula a célula (as demais, em bloco)
+CELL_INHERITED_OPTIONAL_COLUMNS = (SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *ISS_WITHHOLDING_COLUMNS)
 # Colunas que podem ficar vazias: nem toda nota tem NBS
 OPTIONAL_COLUMNS = ("codigo_nbs",)
 # Vazio de propósito: com a planilha de empresas, a célula vazia herda o valor da
@@ -198,6 +209,13 @@ class ForeignTrade:
 
 
 @dataclass
+class IssWithholding:
+    # Retenção do ISSQN (iss_retido = Sim)
+    withheld_by: str  # value de ISS_WITHHELD_BY
+    rate: Decimal  # alíquota do ISS retido em %, ex.: 2,00
+
+
+@dataclass
 class Invoice:
     # Uma linha da planilha = uma NFS-e a emitir
     issuer_cnpj: str
@@ -212,8 +230,8 @@ class Invoice:
     nbs_code: str  # código NBS só com os dígitos, ex.: 123012200; vazio se a nota não tiver
     description: str
     amount: Decimal
-    iss_withheld: bool  # "Sim"/"Não": há retenção do ISSQN pelo tomador/intermediário
     simples_rate: Decimal  # alíquota do Simples Nacional em %, ex.: 8,79
+    iss_withholding: IssWithholding | None = None  # None = iss_retido = Não
     work_site: WorkSite | None = None  # endereço da obra; None = nota sem obra
     taker_location: str = LOCATION_BRAZIL  # value de TAKER_LOCATIONS
     foreign_taker: ForeignTaker | None = None  # só com taker_location = LOCATION_ABROAD
@@ -297,7 +315,7 @@ def parse_two_decimals(value: object) -> Decimal:
     return check_two_decimals(parse_number(value), value)
 
 
-def parse_simples_rate(value: object, is_percent_format: bool = False) -> Decimal:
+def parse_percent(value: object, is_percent_format: bool = False) -> Decimal:
     # Alíquota em %. Em célula com formato de percentual o Excel guarda a fração:
     # 8,39% chega como 0.0839, por isso o formato da célula decide a escala
     if isinstance(value, str):
@@ -306,10 +324,26 @@ def parse_simples_rate(value: object, is_percent_format: bool = False) -> Decima
         number = number_from_float(value, 100)
     else:
         number = parse_number(value)
-    rate = check_two_decimals(number, value)
+    return check_two_decimals(number, value)
+
+
+def parse_simples_rate(value: object, is_percent_format: bool = False) -> Decimal:
+    rate = parse_percent(value, is_percent_format)
     # Abaixo de 1 quase sempre é fração sem o formato de %: 0,08 seria 8%, não 0,08%
     if not 1 <= rate < 100:
         raise ValueError(f"alíquota inválida: {rate}% (use um percentual de 1 a 100, ex.: 8,39)")
+    return rate
+
+
+def parse_iss_rate(value: object, is_percent_format: bool = False) -> Decimal:
+    # Mesmas regras de % da alíquota do Simples, com a faixa legal do ISS no lugar de
+    # 1 a 100: pega a alíquota do Simples (9,35) digitada na coluna errada e a fração sem
+    # o formato de % (0,02 seria 2%, não 0,02%)
+    rate = parse_percent(value, is_percent_format)
+    low, high = ISS_RATE_RANGE
+    if not low <= rate <= high:
+        hint = " (se quis dizer {0}%, formate a célula como %)".format(rate * 100) if rate < 1 else ""
+        raise ValueError(f"alíquota do ISS inválida: {rate}% (a alíquota do ISS vai de 2% a 5%, ex.: 2,00){hint}")
     return rate
 
 
@@ -538,6 +572,7 @@ PARSERS: dict[str, Callable[[object], object]] = {
     "codigo_nbs": parse_nbs_code,
     "valor": parse_two_decimals,
     "iss_retido": parse_yes_no,
+    "iss_retido_por": choice_parser(ISS_WITHHELD_BY),
     "obra_cep": parse_postal_code,
     "obra_numero": parse_street_number,
     TAKER_LOCATION_COLUMN: choice_parser(TAKER_LOCATIONS),
@@ -560,6 +595,8 @@ def column_parser(column: str, cell: Cell) -> Callable[[object], object]:
     # A alíquota depende do formato da célula de onde veio (com % o Excel guarda a fração)
     if column == "aliquota_simples":
         return lambda value: parse_simples_rate(value, is_percent_format(cell))
+    if column == "aliquota_iss_retido":
+        return lambda value: parse_iss_rate(value, is_percent_format(cell))
     return PARSERS.get(column, parse_text)
 
 
@@ -741,7 +778,7 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
             required = column not in OPTIONAL_COLUMNS
         cells = notes_cells(column)
         inherit = companies is not None and (
-            column in INHERITABLE_COLUMNS or column in (SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS))
+            column in INHERITABLE_COLUMNS or column in CELL_INHERITED_OPTIONAL_COLUMNS)
         if inherit and (cells is None or is_empty_cell(*cells)):
             company = company_cells(column)
             if company is not None and not is_empty_cell(*company):
@@ -856,6 +893,21 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         reject_filled(notes_origins(FOREIGN_TRADE_COLUMNS), FOREIGN_TRADE_COLUMNS,
                       "só vale com tomador ou local da prestação no exterior; apague a célula")
 
+    # Retenção do ISSQN: com Sim, o portal pede quem retém e a alíquota do ISS. Célula a
+    # célula, como o comércio exterior: a empresa pode fixar a alíquota e a nota trazer só
+    # o Sim. Sem retenção, os valores da empresa são ignorados (ela pode ter tomadores que
+    # retêm e outros que não) e os da nota recusados
+    iss_withholding = None
+    if value_of("iss_retido"):
+        reason = "a nota tem retenção do ISS (iss_retido = Sim), e o portal pede a alíquota do ISS retido"
+        iss_withholding = IssWithholding(
+            withheld_by=value_of("iss_retido_por", required=False) or WITHHELD_BY_TAKER,
+            rate=value_of("aliquota_iss_retido", True, reason),
+        )
+    else:
+        reject_filled(notes_origins(ISS_WITHHOLDING_COLUMNS), ISS_WITHHOLDING_COLUMNS,
+                      "só vale com retenção do ISS (iss_retido = Sim); apague a célula")
+
     invoice = Invoice(
         issuer_cnpj=issuer_cnpj,
         competence_date=value_of("data_competencia"),
@@ -869,8 +921,8 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
         nbs_code=value_of("codigo_nbs"),
         description=value_of("descricao_do_servico"),
         amount=value_of("valor"),
-        iss_withheld=value_of("iss_retido"),
         simples_rate=value_of("aliquota_simples"),
+        iss_withholding=iss_withholding,
         work_site=parse_work_site(row, formula_row, header, companies, issuer_cnpj),
         taker_location=location,
         foreign_taker=foreign_taker,

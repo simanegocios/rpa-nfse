@@ -10,10 +10,17 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from countries import COUNTRIES
 from invoices import (
     COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, FOREIGN_TAKER_COLUMNS,
-    FOREIGN_TRADE_COLUMNS, NIF_REASONS, PARTY_LINKS, PROVIDER_SUPPORT, SERVICE_COUNTRY_COLUMN, SERVICE_MODES,
-    SHEET_NAME, TAKER_LOCATION_COLUMN, TAKER_LOCATIONS, TAKER_SUPPORT, TEMPLATE_PATH, TEMPORARY_GOODS,
-    TAKER_COLUMNS, WORK_SITE_COLUMNS,
+    FOREIGN_TRADE_COLUMNS, ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, NIF_REASONS, PARTY_LINKS, PROVIDER_SUPPORT,
+    SERVICE_COUNTRY_COLUMN, SERVICE_MODES, SHEET_NAME, TAKER_LOCATION_COLUMN, TAKER_LOCATIONS, TAKER_SUPPORT,
+    TEMPLATE_PATH, TEMPORARY_GOODS, TAKER_COLUMNS, WORK_SITE_COLUMNS,
 )
+
+
+def with_iss_columns(columns: tuple[str, ...]) -> tuple[str, ...]:
+    # Quem retém e a alíquota do ISS retido ficam logo depois de iss_retido
+    position = columns.index("iss_retido") + 1
+    return (*columns[:position], *ISS_WITHHOLDING_COLUMNS, *columns[position:])
+
 
 # O modelo de notas começa pelo que muda a cada nota, com o tomador (no Brasil, só o
 # documento; no exterior, nome e endereço); depois os dados fixos do emissor, o país da
@@ -23,18 +30,18 @@ FIRST_COLUMNS = (
     "cnpj_emissor", "data_competencia", "valor", "descricao_do_servico", TAKER_LOCATION_COLUMN,
     "documento_tomador", *FOREIGN_TAKER_COLUMNS,
 )
-INVOICE_COLUMNS = (
+INVOICE_COLUMNS = with_iss_columns((
     *FIRST_COLUMNS, *(column for column in COLUMNS if column not in FIRST_COLUMNS),
     SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
-)
+))
 # O de empresas traz a razão social logo depois do CNPJ, só para a pessoa reconhecer
 # a empresa: o script não lê essa coluna. Depois dos dados fixos vêm o tomador, o país
 # da prestação, o comércio exterior e a obra, para quem emite sempre para o mesmo
 # cliente ou a mesma obra
-COMPANY_TEMPLATE_COLUMNS = (
+COMPANY_TEMPLATE_COLUMNS = with_iss_columns((
     COMPANY_COLUMNS[0], "razao_social", *COMPANY_COLUMNS[1:], *TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN,
     *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
-)
+))
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
 LAST_ROW = 1000
@@ -47,6 +54,7 @@ NUMBER_FORMATS = {
     "regime_simples": "General",
     "valor": "#,##0.00",
     "aliquota_simples": "0.00",
+    "aliquota_iss_retido": "0.00",
     "valor_moeda_estrangeira": "#,##0.00",
 }
 COLUMN_WIDTHS = {
@@ -59,11 +67,12 @@ COLUMN_WIDTHS = {
     "bairro_tomador": 20, "cidade_tomador": 20, "regiao_tomador": 20, "pais_tomador": 22, "motivo_nao_nif": 22,
     SERVICE_COUNTRY_COLUMN: 22, "modo_prestacao": 26, "vinculo_partes": 34, "valor_moeda_estrangeira": 22,
     "mecanismo_apoio_prestador": 40, "mecanismo_apoio_tomador": 40, "movimentacao_temp_bens": 34,
-    "compartilhar_mdic": 18,
+    "compartilhar_mdic": 18, "iss_retido_por": 16, "aliquota_iss_retido": 20,
 }
 DROPDOWNS = {
     "info_ibs_cbs": '"Sim,Não"',
     "iss_retido": '"Sim,Não"',
+    "iss_retido_por": f'"{",".join(ISS_WITHHELD_BY)}"',
     "regime_simples": '"1,2,3"',
     "compartilhar_mdic": '"Sim,Não"',
 }
@@ -127,6 +136,19 @@ FOREIGN_EXAMPLE_ROW = {
     "movimentacao_temp_bens": "Não",
     "compartilhar_mdic": "Não",
 }
+# Nota com o ISS retido pelo tomador: quem retém e a alíquota do ISS retido (2% a 5%)
+ISS_WITHHELD_EXAMPLE_ROW = {
+    **EXAMPLE_ROW,
+    "valor": Decimal("500.00"),
+    "descricao_do_servico": "Serviço com ISS retido pelo tomador.",
+    "codigo_tributacao_nacional": "17.02.02",
+    "codigo_complementar_municipal": "17.02.02.001",
+    "codigo_nbs": "1.1806.40.00",
+    "iss_retido": "Sim",
+    "iss_retido_por": "Tomador",
+    "aliquota_iss_retido": Decimal("2.00"),
+    "aliquota_simples": Decimal("9.35"),
+}
 # Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota. O tomador
 # fica vazio: só se preenche para quem emite sempre para o mesmo cliente
 COMPANY_EXAMPLE_ROW = {
@@ -177,7 +199,7 @@ def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = 
 
 
 if __name__ == "__main__":
-    write_workbook([EXAMPLE_ROW, FOREIGN_EXAMPLE_ROW], Path(TEMPLATE_PATH))
+    write_workbook([EXAMPLE_ROW, FOREIGN_EXAMPLE_ROW, ISS_WITHHELD_EXAMPLE_ROW], Path(TEMPLATE_PATH))
     print("Modelo de notas gerado em", TEMPLATE_PATH)
     write_workbook([COMPANY_EXAMPLE_ROW], Path(COMPANIES_TEMPLATE_PATH), COMPANIES_SHEET_NAME, COMPANY_TEMPLATE_COLUMNS)
     print("Modelo de empresas gerado em", COMPANIES_TEMPLATE_PATH)
