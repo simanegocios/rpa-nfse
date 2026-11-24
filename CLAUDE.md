@@ -30,6 +30,11 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # escolhido (menu ou CNPJ no argumento) e abre o Inspector com page.pause()
 .venv\Scripts\python.exe record_session.py [cnpj]
 
+# Abrir o portal já logado (menu ou CNPJ no argumento) para navegar à mão, sem
+# Inspector; tudo o que for baixado vai para DANFSE_DIR/downloads/<ambiente>/<cnpj>/.
+# Termina quando a janela do navegador é fechada
+.venv\Scripts\python.exe open_portal.py [cnpj]
+
 # Gravar em uma página que não exige login
 .venv\Scripts\python.exe -m playwright codegen <url>
 ```
@@ -71,6 +76,11 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - `prepare_certificates` abre só os `.pfx` dos emissores da planilha, **antes de abrir o navegador**. Ele confere se o CNPJ de dentro do certificado bate com o mapa e se o certificado está na validade (com aviso a menos de 30 dias do vencimento). Todos os problemas aparecem juntos num `CertificateError`.
   - O CNPJ é lido do SubjectAltName (otherName OID `2.16.76.1.3.3`, padrão ICP-Brasil), com o CN `RAZAO SOCIAL:CNPJ` como segunda fonte.
   - A `cryptography` abre os `.pfx` legados (RC2/3DES) e os recriptografa em AES **só na memória**. O Playwright recebe bytes (`pfx`), não o caminho.
+  - `read_certificate_map` devolve as entradas boas e os erros sem abortar. É o que o `check_certificates.py` usa para listar a situação de todos.
+- `portal_session.py`: sessão interativa compartilhada pelo `record_session.py` e pelo `open_portal.py`. Fica fora do `main.py` (fluxo de emissão) e do `certificates.py` (sem Playwright). Importa `open_context` e `login` do `main.py`.
+  - `logged_in_session(cnpj)`: escolhe o certificado (`choose_cnpj`, menu pelo nome do `.pfx`) e confere com `prepare_certificates` antes de abrir o navegador. Depois abre o contexto, faz o login e entrega `(certificate, context, page)`.
+  - `save_downloads(context, dest_dir)`: salva com `save_as` todo download da página e das abas novas do contexto, com o nome sugerido pelo portal. Nunca sobrescreve: acrescenta ` (2)`, ` (3)`… Feito para ser reaproveitado no download de XML em lote.
+  - `wait_until_closed(context)`: espera, sem tempo limite, a pessoa fechar todas as abas.
 - `emission_log.py`: registro das notas emitidas, para evitar duplicatas quando uma execução é interrompida ou a planilha roda de novo.
   - Fica em `DANFSE_DIR/registro-de-nfse-emitidas-<ambiente>.xlsx` (aba `Registro`), um arquivo por ambiente: o que saiu em homologação não bloqueia produção.
   - O `.xlsx` é reescrito a cada nota, em arquivo temporário seguido de troca atômica. O Excel trava o arquivo aberto: `ensure_writable` confere antes de abrir o navegador, e `record` espera a pessoa fechar o arquivo, porque a nota já saiu e não pode ficar sem registro.
