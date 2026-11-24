@@ -23,6 +23,11 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # CNPJ e validade (sai com código 1 se algum tiver problema)
 .venv\Scripts\python.exe check_certificates.py
 
+# Verificar, para cada certificado do mapa, se houve NFS-e nos últimos 30 dias:
+# loga com cada um, lê o painel da home e gera DANFSE_DIR/verificacao-nfse-ultimos-30-dias.xlsx.
+# Só leitura (não emite nada). --limit N processa só os N primeiros; --headful mostra o navegador
+.venv\Scripts\python.exe check_emissions.py [--limit N] [--headful]
+
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
 
