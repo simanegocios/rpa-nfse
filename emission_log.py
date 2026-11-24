@@ -13,7 +13,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from invoices import (
-    Invoice, InvoiceReadError, document_text, is_blank, open_workbook,
+    Invoice, InvoiceReadError, document_text, is_blank, normalize_text, open_workbook,
     parse_competence_date, parse_text, parse_two_decimals, read_field,
 )
 
@@ -33,23 +33,26 @@ COLUMNS = {
     "emitted_at": "emitida_em", "status": "situacao", "issuer_cnpj": "cnpj_emissor",
     "competence_date": "data_competencia", "taker_document": "documento_tomador",
     "municipal_code": "codigo_complementar_municipal", "amount": "valor",
-    "description": "descricao_do_servico", "work_site": "obra",
+    "description": "descricao_do_servico", "work_site": "obra", "foreign_taker": "tomador_exterior",
 }
 # Colunas acrescentadas depois da primeira versão do registro: um arquivo antigo sem
 # elas continua valendo (lidas como vazias) e ganha o cabeçalho na próxima gravação
-LATER_COLUMNS = {"work_site"}
+LATER_COLUMNS = {"work_site", "foreign_taker"}
 # Fora destas colunas tudo é Texto, para o Excel não cortar zeros à esquerda se a
 # pessoa redigitar um documento
 NUMBER_FORMATS = {"emitted_at": "dd/mm/yyyy hh:mm:ss", "competence_date": "dd/mm/yyyy", "amount": "#,##0.00"}
 TEXT_FORMAT = "@"
 COLUMN_WIDTHS = {
     "emitted_at": 20, "issuer_cnpj": 18, "competence_date": 16, "taker_document": 20,
-    "municipal_code": 30, "description": 60, "work_site": 22,
+    "municipal_code": 30, "description": 60, "work_site": 22, "foreign_taker": 36,
 }
 # Só estas colunas podem ficar vazias: as outras formam a identidade da nota, e
 # ignorar uma linha incompleta faria a nota ser emitida de novo
-# (a obra fica vazia nas notas sem obra)
-OPTIONAL_COLUMNS = {"emitted_at", "status", "description", "work_site"}
+# (a obra fica vazia nas notas sem obra). O documento fica vazio com tomador no exterior,
+# que é identificado pelo tomador_exterior; load recusa a linha sem nenhum dos dois. O
+# código municipal fica vazio com prestação no exterior
+OPTIONAL_COLUMNS = {"emitted_at", "status", "description", "work_site", "taker_document", "foreign_taker",
+                    "municipal_code"}
 
 
 def timestamp_text(value: object) -> str:
@@ -60,7 +63,7 @@ PARSERS = {
     "emitted_at": timestamp_text, "status": parse_text, "issuer_cnpj": document_text,
     "competence_date": parse_competence_date, "taker_document": document_text,
     "municipal_code": parse_text, "amount": parse_two_decimals,
-    "description": parse_text, "work_site": parse_text,
+    "description": parse_text, "work_site": parse_text, "foreign_taker": parse_text,
 }
 
 
@@ -70,22 +73,27 @@ def normalize_document(value: str) -> str:
 
 
 def identity(issuer_cnpj: str, competence_date: str, taker_document: str, municipal_code: str, amount: Decimal,
-             work_site: str) -> tuple:
+             work_site: str, foreign_taker: str) -> tuple:
     # O que identifica uma nota: emissor, competência, tomador, serviço, valor e obra
     # (CEP + número; o mesmo cliente pode ter duas obras com o mesmo valor no mês).
     # A descrição fica de fora de propósito: corrigir um texto depois de emitir
-    # não pode fazer a nota ser emitida de novo
+    # não pode fazer a nota ser emitida de novo. O tomador no exterior não tem documento e
+    # entra como "país | nome", sem diferenciar acento nem caixa
     return (issuer_cnpj, competence_date, normalize_document(taker_document), municipal_code.strip(),
-            amount.quantize(Decimal("0.01")), " ".join(work_site.upper().split()))
+            amount.quantize(Decimal("0.01")), " ".join(work_site.upper().split()), normalize_text(foreign_taker))
 
 
 def work_site_key(invoice: Invoice) -> str:
     return invoice.work_site.key() if invoice.work_site else ""
 
 
+def foreign_taker_key(invoice: Invoice) -> str:
+    return invoice.foreign_taker.key() if invoice.foreign_taker else ""
+
+
 def invoice_identity(invoice: Invoice) -> tuple:
     return identity(invoice.issuer_cnpj, invoice.competence_date, invoice.taker_document, invoice.municipal_code,
-                    invoice.amount, work_site_key(invoice))
+                    invoice.amount, work_site_key(invoice), foreign_taker_key(invoice))
 
 
 def without_municipal_code(key: tuple) -> tuple:
@@ -181,8 +189,12 @@ class EmissionLog:
                     attribute: read_field(cells[index], cells[index], COLUMNS[attribute], PARSERS[attribute], attribute not in OPTIONAL_COLUMNS)
                     for attribute, index in positions.items()
                 })
+                if not row["taker_document"] and not row["foreign_taker"]:
+                    # Sem tomador a linha não identifica nota nenhuma: ignorá-la faria a nota sair de novo
+                    raise InvoiceReadError(f"Linha {cells[0].row}: documento_tomador e tomador_exterior estão vazios; "
+                                           f"preencha um deles")
                 key = identity(row["issuer_cnpj"], row["competence_date"], row["taker_document"], row["municipal_code"],
-                               row["amount"], row["work_site"])
+                               row["amount"], row["work_site"], row["foreign_taker"])
                 self.entries[key].append(row)
         except InvoiceReadError as error:
             raise InvoiceReadError(f"{self.path}: {error}") from error
@@ -235,6 +247,7 @@ class EmissionLog:
             "amount": invoice.amount,
             "description": invoice.description,
             "work_site": work_site_key(invoice),
+            "foreign_taker": foreign_taker_key(invoice),
         }
         # A nota já foi emitida: desistir de gravar faria ela sair de novo na próxima
         # execução, então espera a pessoa fechar o arquivo no Excel
@@ -245,7 +258,7 @@ class EmissionLog:
                 return
             except PermissionError:
                 if not warned:
-                    print(f"NÃO INTERROMPA: a nota para {invoice.taker_document} já foi emitida, mas {self.path} está aberto "
+                    print(f"NÃO INTERROMPA: a nota para {invoice.taker_label} já foi emitida, mas {self.path} está aberto "
                           f"no Excel. Feche o arquivo para a nota ser registrada")
                     warned = True
                 time.sleep(RETRY_SECONDS)

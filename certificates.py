@@ -34,7 +34,17 @@ class Certificate:
 
 def load_certificate_map(path: Path) -> dict[str, tuple[Path, str]]:
     # Lê o mapa {"<cnpj>": {"pfx": "arquivo.pfx", "passphrase": "..."}}; o caminho
-    # do .pfx é relativo à pasta do JSON
+    # do .pfx é relativo à pasta do JSON. Qualquer entrada com problema aborta
+    certificates, errors = read_certificate_map(path)
+    if errors:
+        raise CertificateError(f"Erros no mapa de certificados ({path}):\n- " + "\n- ".join(errors))
+    return certificates
+
+
+def read_certificate_map(path: Path) -> tuple[dict[str, tuple[Path, str]], list[str]]:
+    # Como load_certificate_map, mas devolve as entradas boas e os erros em vez
+    # de abortar, para o check_certificates.py listar a situação de todas.
+    # Só o JSON ausente ou inválido levanta CertificateError
     try:
         entries = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
@@ -57,9 +67,7 @@ def load_certificate_map(path: Path) -> dict[str, tuple[Path, str]]:
             errors.append(f"{key}: arquivo não encontrado: {pfx_path}")
             continue
         certificates[cnpj] = (pfx_path, str(entry["passphrase"]))
-    if errors:
-        raise CertificateError(f"Erros no mapa de certificados ({path}):\n- " + "\n- ".join(errors))
-    return certificates
+    return certificates, errors
 
 
 def der_content(data: bytes) -> bytes:

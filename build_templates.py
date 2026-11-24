@@ -7,15 +7,34 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from countries import COUNTRIES
 from invoices import (
-    COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, SHEET_NAME, TEMPLATE_PATH,
-    COMPANY_WORK_SITE_COLUMNS, WORK_SITE_COLUMNS,
+    COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, FOREIGN_TAKER_COLUMNS,
+    FOREIGN_TRADE_COLUMNS, NIF_REASONS, PARTY_LINKS, PROVIDER_SUPPORT, SERVICE_COUNTRY_COLUMN, SERVICE_MODES,
+    SHEET_NAME, TAKER_LOCATION_COLUMN, TAKER_LOCATIONS, TAKER_SUPPORT, TEMPLATE_PATH, TEMPORARY_GOODS,
+    TAKER_COLUMNS, WORK_SITE_COLUMNS,
 )
 
-# O modelo de notas traz as colunas da obra no fim; ficam vazias nas notas sem obra
-INVOICE_COLUMNS = (*COLUMNS, *WORK_SITE_COLUMNS)
-# O de empresas, só o CEP e o número, para quem emite sempre para a mesma obra
-COMPANY_TEMPLATE_COLUMNS = (*COMPANY_COLUMNS, *COMPANY_WORK_SITE_COLUMNS)
+# O modelo de notas começa pelo que muda a cada nota, com o tomador (no Brasil, só o
+# documento; no exterior, nome e endereço); depois os dados fixos do emissor, o país da
+# prestação e o comércio exterior. A obra fica no fim. As colunas que não se aplicam
+# ficam vazias
+FIRST_COLUMNS = (
+    "cnpj_emissor", "data_competencia", "valor", "descricao_do_servico", TAKER_LOCATION_COLUMN,
+    "documento_tomador", *FOREIGN_TAKER_COLUMNS,
+)
+INVOICE_COLUMNS = (
+    *FIRST_COLUMNS, *(column for column in COLUMNS if column not in FIRST_COLUMNS),
+    SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
+)
+# O de empresas traz a razão social logo depois do CNPJ, só para a pessoa reconhecer
+# a empresa: o script não lê essa coluna. Depois dos dados fixos vêm o tomador, o país
+# da prestação, o comércio exterior e a obra, para quem emite sempre para o mesmo
+# cliente ou a mesma obra
+COMPANY_TEMPLATE_COLUMNS = (
+    COMPANY_COLUMNS[0], "razao_social", *COMPANY_COLUMNS[1:], *TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN,
+    *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
+)
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
 LAST_ROW = 1000
@@ -28,18 +47,40 @@ NUMBER_FORMATS = {
     "regime_simples": "General",
     "valor": "#,##0.00",
     "aliquota_simples": "0.00",
+    "valor_moeda_estrangeira": "#,##0.00",
 }
 COLUMN_WIDTHS = {
-    "cnpj_emissor": 20, "data_competencia": 18, "documento_tomador": 20,
+    "cnpj_emissor": 20, "razao_social": 40, "data_competencia": 18, "documento_tomador": 20,
     "municipio_prestacao": 24, "codigo_tributacao_nacional": 26, "codigo_complementar_municipal": 30,
     "codigo_nbs": 16, "descricao_do_servico": 60,
     "obra_cep": 12, "obra_numero": 12, "obra_complemento": 20, "obra_bairro": 24, "obra_logradouro": 36,
     "obra_inscricao_imobiliaria": 26,
+    TAKER_LOCATION_COLUMN: 20, "nome_tomador": 30, "logradouro_tomador": 30, "complemento_tomador": 20,
+    "bairro_tomador": 20, "cidade_tomador": 20, "regiao_tomador": 20, "pais_tomador": 22, "motivo_nao_nif": 22,
+    SERVICE_COUNTRY_COLUMN: 22, "modo_prestacao": 26, "vinculo_partes": 34, "valor_moeda_estrangeira": 22,
+    "mecanismo_apoio_prestador": 40, "mecanismo_apoio_tomador": 40, "movimentacao_temp_bens": 34,
+    "compartilhar_mdic": 18,
 }
 DROPDOWNS = {
     "info_ibs_cbs": '"Sim,Não"',
     "iss_retido": '"Sim,Não"',
     "regime_simples": '"1,2,3"',
+    "compartilhar_mdic": '"Sim,Não"',
+}
+# Listas longas ou com vírgula no texto (a lista escrita na validação tem limite de 255
+# caracteres e usa a vírgula como separador): ficam numa aba oculta e a validação
+# aponta para o intervalo
+LISTS_SHEET_NAME = "Listas"
+LONG_DROPDOWNS = {
+    TAKER_LOCATION_COLUMN: list(TAKER_LOCATIONS),
+    "pais_tomador": list(COUNTRIES.values()),
+    "motivo_nao_nif": list(NIF_REASONS),
+    SERVICE_COUNTRY_COLUMN: ["Brasil", *COUNTRIES.values()],
+    "modo_prestacao": list(SERVICE_MODES),
+    "vinculo_partes": list(PARTY_LINKS),
+    "mecanismo_apoio_prestador": list(PROVIDER_SUPPORT),
+    "mecanismo_apoio_tomador": list(TAKER_SUPPORT),
+    "movimentacao_temp_bens": list(TEMPORARY_GOODS),
 }
 EXAMPLE_ROW = {
     "cnpj_emissor": "00000000000000",
@@ -56,8 +97,42 @@ EXAMPLE_ROW = {
     "iss_retido": "Não",
     "aliquota_simples": Decimal("8.39"),
 }
-# Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota
-COMPANY_EXAMPLE_ROW = {column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS}
+# Nota para um tomador no exterior sem NIF, com a prestação também no exterior: sem
+# documento, município e código complementar, e com o comércio exterior preenchido
+FOREIGN_EXAMPLE_ROW = {
+    **{column: value for column, value in EXAMPLE_ROW.items()
+       if column not in ("documento_tomador", "municipio_prestacao", "codigo_complementar_municipal")},
+    "valor": Decimal("5142.04"),
+    "descricao_do_servico": "Serviço prestado a cliente no exterior.",
+    "codigo_tributacao_nacional": "17.06.01",
+    "codigo_nbs": "1.1406.19.00",
+    "aliquota_simples": Decimal("9.60"),
+    TAKER_LOCATION_COLUMN: "Exterior",
+    "nome_tomador": "CLIENTE EXEMPLO LLC",
+    "logradouro_tomador": "Main Street",
+    "numero_tomador": "100",
+    "bairro_tomador": "Downtown",
+    "cidade_tomador": "Denver",
+    "codigo_postal": "80220",
+    "regiao_tomador": "Colorado",
+    "pais_tomador": "Estados Unidos",
+    "motivo_nao_nif": "Dispensado do NIF",
+    SERVICE_COUNTRY_COLUMN: "Estados Unidos",
+    "modo_prestacao": "Consumo no Exterior",
+    "vinculo_partes": "Sem vínculo com o tomador/ Prestador",
+    "moeda": "840",
+    "valor_moeda_estrangeira": Decimal("940.06"),
+    "mecanismo_apoio_prestador": "Nenhum",
+    "mecanismo_apoio_tomador": "Nenhum",
+    "movimentacao_temp_bens": "Não",
+    "compartilhar_mdic": "Não",
+}
+# Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota. O tomador
+# fica vazio: só se preenche para quem emite sempre para o mesmo cliente
+COMPANY_EXAMPLE_ROW = {
+    **{column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS if column not in TAKER_COLUMNS},
+    "razao_social": "EMPRESA EXEMPLO LTDA",
+}
 
 
 def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = SHEET_NAME, columns: tuple[str, ...] = INVOICE_COLUMNS):
@@ -67,6 +142,7 @@ def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = 
     sheet = workbook.active
     sheet.title = sheet_name
     sheet.freeze_panes = "A2"
+    lists, list_count = None, 0
 
     for index, column in enumerate(columns, start=1):
         letter = get_column_letter(index)
@@ -75,9 +151,20 @@ def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = 
         number_format = NUMBER_FORMATS.get(column, TEXT_FORMAT)
         for line in range(2, LAST_ROW + 1):
             sheet.cell(row=line, column=index).number_format = number_format
-        if column in DROPDOWNS:
+        formula = DROPDOWNS.get(column)
+        if column in LONG_DROPDOWNS:
+            if lists is None:
+                lists = workbook.create_sheet(LISTS_SHEET_NAME)
+                lists.sheet_state = "hidden"
+            list_count += 1
+            list_column = get_column_letter(list_count)
+            lists[f"{list_column}1"] = column
+            for line, option in enumerate(LONG_DROPDOWNS[column], start=2):
+                lists[f"{list_column}{line}"] = option
+            formula = f"{LISTS_SHEET_NAME}!${list_column}$2:${list_column}${len(LONG_DROPDOWNS[column]) + 1}"
+        if formula:
             validation = DataValidation(
-                type="list", formula1=DROPDOWNS[column], allow_blank=True,
+                type="list", formula1=formula, allow_blank=True,
                 showErrorMessage=True, errorTitle=column, error="Escolha uma opção da lista.",
             )
             sheet.add_data_validation(validation)
@@ -90,7 +177,7 @@ def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = 
 
 
 if __name__ == "__main__":
-    write_workbook([EXAMPLE_ROW], Path(TEMPLATE_PATH))
+    write_workbook([EXAMPLE_ROW, FOREIGN_EXAMPLE_ROW], Path(TEMPLATE_PATH))
     print("Modelo de notas gerado em", TEMPLATE_PATH)
     write_workbook([COMPANY_EXAMPLE_ROW], Path(COMPANIES_TEMPLATE_PATH), COMPANIES_SHEET_NAME, COMPANY_TEMPLATE_COLUMNS)
     print("Modelo de empresas gerado em", COMPANIES_TEMPLATE_PATH)

@@ -1,10 +1,10 @@
 {
   "11.222.333/0001-81": {
-    "pfx": "11222333000181-Empresa-Exemplo-LTDA.pfx",
+    "pfx": "a1/11222333000181-Empresa-Exemplo-LTDA.pfx",
     "passphrase": "senha-do-certificado"
   },
   "11444777000161": {
-    "pfx": "certificados-legado/Outra-Empresa.pfx",
+    "pfx": "a1/certificados-legado/Outra-Empresa.pfx",
     "passphrase": "outra-senha"
   }
 }
