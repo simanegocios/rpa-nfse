@@ -398,6 +398,16 @@ def parse_nbs_code(value: object) -> str:
     return code.replace(".", "")
 
 
+def parse_municipal_code(value: object) -> str:
+    # O script procura a opção do portal pelo texto do código: um espaço no meio, comum
+    # ao colar de uma página ou PDF (inclusive o não separável), faria a busca esperar
+    # até o tempo limite. Remove os espaços e confere o formato antes de abrir o navegador
+    code = re.sub(r"\s", "", parse_text(value))
+    if code and not re.fullmatch(r"\d{2}\.\d{2}\.\d{2}\.\d{3}", code):
+        raise ValueError(f"código complementar municipal inválido: {value!r} (use o formato 13.03.01.002)")
+    return code
+
+
 def parse_postal_code(value: object) -> str:
     # CEP em célula numérica já perdeu os zeros à esquerda (CEPs de SP começam com 0):
     # recusa em vez de completar, como nos documentos
@@ -572,6 +582,7 @@ PARSERS: dict[str, Callable[[object], object]] = {
     "documento_tomador": parse_taker_document,
     "municipio_prestacao": parse_city_state,
     "codigo_nbs": parse_nbs_code,
+    "codigo_complementar_municipal": parse_municipal_code,
     "valor": parse_two_decimals,
     "iss_retido": parse_yes_no,
     "iss_retido_por": choice_parser(ISS_WITHHELD_BY),
