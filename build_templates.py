@@ -9,10 +9,10 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from countries import COUNTRIES
 from invoices import (
-    COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, COMPANY_COLUMNS, FOREIGN_TAKER_COLUMNS,
-    FOREIGN_TRADE_COLUMNS, ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, NIF_REASONS, PARTY_LINKS, PROVIDER_SUPPORT,
-    SERVICE_COUNTRY_COLUMN, SERVICE_MODES, SHEET_NAME, TAKER_LOCATION_COLUMN, TAKER_LOCATIONS, TAKER_SUPPORT,
-    TEMPLATE_PATH, TEMPORARY_GOODS, TAKER_COLUMNS, WORK_SITE_COLUMNS,
+    COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, FOREIGN_TAKER_COLUMNS, FOREIGN_TRADE_COLUMNS,
+    ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, NIF_REASONS, PARTY_LINKS, PROVIDER_SUPPORT, SERVICE_COUNTRY_COLUMN,
+    SERVICE_KEY_COLUMN, SERVICE_MODES, SERVICES_SHEET_NAME, SHEET_NAME, TAKER_LOCATION_COLUMN, TAKER_LOCATIONS,
+    TAKER_SUPPORT, TEMPLATE_PATH, TEMPORARY_GOODS, TAKER_COLUMNS, WORK_SITE_COLUMNS,
 )
 
 
@@ -22,25 +22,34 @@ def with_iss_columns(columns: tuple[str, ...]) -> tuple[str, ...]:
     return (*columns[:position], *ISS_WITHHOLDING_COLUMNS, *columns[position:])
 
 
-# O modelo de notas começa pelo que muda a cada nota, com o tomador (no Brasil, só o
-# documento; no exterior, nome e endereço); depois os dados fixos do emissor, o país da
-# prestação e o comércio exterior. A obra fica no fim. As colunas que não se aplicam
-# ficam vazias
+# O modelo de notas começa pelo que muda a cada nota, com o serviço (vazio: a nota não usa
+# a aba Serviços) e o tomador (no Brasil, só o documento; no exterior, nome e endereço);
+# depois os dados fixos do emissor, o país da prestação e o comércio exterior. A obra fica
+# no fim. As colunas que não se aplicam ficam vazias
 FIRST_COLUMNS = (
-    "cnpj_emissor", "data_competencia", "valor", "descricao_do_servico", TAKER_LOCATION_COLUMN,
+    "cnpj_emissor", SERVICE_KEY_COLUMN, "data_competencia", "valor", "descricao_do_servico", TAKER_LOCATION_COLUMN,
     "documento_tomador", *FOREIGN_TAKER_COLUMNS,
 )
 INVOICE_COLUMNS = with_iss_columns((
     *FIRST_COLUMNS, *(column for column in COLUMNS if column not in FIRST_COLUMNS),
     SERVICE_COUNTRY_COLUMN, *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
 ))
-# O de empresas traz a razão social logo depois do CNPJ, só para a pessoa reconhecer
-# a empresa: o script não lê essa coluna. Depois dos dados fixos vêm o tomador, o país
-# da prestação, o comércio exterior e a obra, para quem emite sempre para o mesmo
-# cliente ou a mesma obra
-COMPANY_TEMPLATE_COLUMNS = with_iss_columns((
-    COMPANY_COLUMNS[0], "razao_social", *COMPANY_COLUMNS[1:], *TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN,
-    *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS,
+# Na planilha de empresas, a aba Empresas fica com o que é do emissor: razão social,
+# contato e regime tributário (só para a pessoa reconhecer a empresa; o script não lê
+# essas colunas), o regime e as alíquotas, que mudam todo mês pelo RBT12. Qualquer outra
+# coluna herdável (exceto o tomador) também é aceita nela
+COMPANY_TEMPLATE_COLUMNS = (
+    "cnpj_emissor", "razao_social", "contato", "regime_tributario", "regime_simples", "info_ibs_cbs",
+    "aliquota_simples", "aliquota_iss_retido",
+)
+# A aba Serviços fica com o que é de cada serviço. O valor em moeda estrangeira fica na
+# nota, e o tomador (opcional, no fim) só se preenche quando o serviço é sempre prestado
+# ao mesmo cliente
+SERVICE_TEMPLATE_COLUMNS = with_iss_columns((
+    "cnpj_emissor", SERVICE_KEY_COLUMN, "codigo_tributacao_nacional", "codigo_complementar_municipal", "codigo_nbs",
+    "descricao_do_servico", "municipio_prestacao", "iss_retido", SERVICE_COUNTRY_COLUMN,
+    *(column for column in FOREIGN_TRADE_COLUMNS if column != "valor_moeda_estrangeira"), *WORK_SITE_COLUMNS,
+    *TAKER_COLUMNS,
 ))
 
 # Até onde vão os formatos e as listas suspensas para o analista preencher
@@ -58,7 +67,8 @@ NUMBER_FORMATS = {
     "valor_moeda_estrangeira": "#,##0.00",
 }
 COLUMN_WIDTHS = {
-    "cnpj_emissor": 20, "razao_social": 40, "data_competencia": 18, "documento_tomador": 20,
+    "cnpj_emissor": 20, "razao_social": 40, SERVICE_KEY_COLUMN: 28, "contato": 30, "regime_tributario": 22,
+    "data_competencia": 18, "documento_tomador": 20,
     "municipio_prestacao": 24, "codigo_tributacao_nacional": 26, "codigo_complementar_municipal": 30,
     "codigo_nbs": 16, "descricao_do_servico": 60,
     "obra_cep": 12, "obra_numero": 12, "obra_complemento": 20, "obra_bairro": 24, "obra_logradouro": 36,
@@ -149,57 +159,79 @@ ISS_WITHHELD_EXAMPLE_ROW = {
     "aliquota_iss_retido": Decimal("2.00"),
     "aliquota_simples": Decimal("9.35"),
 }
-# Na planilha de empresas, a mesma linha sem os campos que mudam a cada nota. O tomador
-# fica vazio: só se preenche para quem emite sempre para o mesmo cliente
+# Na planilha de empresas, a mesma empresa dos exemplos de notas
 COMPANY_EXAMPLE_ROW = {
-    **{column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS if column not in TAKER_COLUMNS},
+    **{column: EXAMPLE_ROW.get(column) for column in COMPANY_TEMPLATE_COLUMNS},
     "razao_social": "EMPRESA EXEMPLO LTDA",
+    "contato": "Nome do contato",
+    "regime_tributario": "Simples Nacional",
+    "aliquota_iss_retido": Decimal("2.00"),
 }
+# Um serviço para cada nota de exemplo, sem os campos que mudam a cada nota e sem os que
+# ficam na empresa. O tomador fica vazio
+SERVICE_EXAMPLE_ROWS = [
+    {**{column: row.get(column) for column in SERVICE_TEMPLATE_COLUMNS
+        if column not in (*TAKER_COLUMNS, "aliquota_iss_retido")}, SERVICE_KEY_COLUMN: name}
+    for name, row in (("Consultoria", EXAMPLE_ROW), ("Serviço no exterior", FOREIGN_EXAMPLE_ROW),
+                      ("Consultoria com ISS retido", ISS_WITHHELD_EXAMPLE_ROW))
+]
 
 
-def write_workbook(rows: list[dict[str, object]], path: Path, sheet_name: str = SHEET_NAME, columns: tuple[str, ...] = INVOICE_COLUMNS):
-    # Grava a planilha no formato lido por load_invoices (aba Notas ou Empresas),
-    # com os formatos e as listas suspensas já aplicados nas linhas livres
+def write_workbook(path: Path, sheets: list[tuple[str, tuple[str, ...], list[dict[str, object]]]]):
+    # Grava a planilha no formato lido por load_invoices, uma aba por (nome, colunas,
+    # linhas), com os formatos e as listas suspensas já aplicados nas linhas livres. As
+    # abas dividem a aba oculta de listas, que fica por último
     workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = sheet_name
-    sheet.freeze_panes = "A2"
-    lists, list_count = None, 0
+    data_sheets = []
+    for position, (sheet_name, _, _) in enumerate(sheets):
+        sheet = workbook.active if position == 0 else workbook.create_sheet(sheet_name)
+        sheet.title = sheet_name
+        data_sheets.append(sheet)
+    lists = None
+    list_ranges: dict[str, str] = {}  # coluna -> intervalo da lista na aba oculta
 
-    for index, column in enumerate(columns, start=1):
-        letter = get_column_letter(index)
-        sheet.cell(row=1, column=index, value=column).font = Font(bold=True)
-        sheet.column_dimensions[letter].width = COLUMN_WIDTHS.get(column, 14)
-        number_format = NUMBER_FORMATS.get(column, TEXT_FORMAT)
-        for line in range(2, LAST_ROW + 1):
-            sheet.cell(row=line, column=index).number_format = number_format
-        formula = DROPDOWNS.get(column)
-        if column in LONG_DROPDOWNS:
-            if lists is None:
-                lists = workbook.create_sheet(LISTS_SHEET_NAME)
-                lists.sheet_state = "hidden"
-            list_count += 1
-            list_column = get_column_letter(list_count)
-            lists[f"{list_column}1"] = column
-            for line, option in enumerate(LONG_DROPDOWNS[column], start=2):
-                lists[f"{list_column}{line}"] = option
-            formula = f"{LISTS_SHEET_NAME}!${list_column}$2:${list_column}${len(LONG_DROPDOWNS[column]) + 1}"
-        if formula:
-            validation = DataValidation(
-                type="list", formula1=formula, allow_blank=True,
-                showErrorMessage=True, errorTitle=column, error="Escolha uma opção da lista.",
-            )
-            sheet.add_data_validation(validation)
-            validation.add(f"{letter}2:{letter}{LAST_ROW}")
-
-    for line, row in enumerate(rows, start=2):
+    for sheet, (_, columns, rows) in zip(data_sheets, sheets):
+        sheet.freeze_panes = "A2"
         for index, column in enumerate(columns, start=1):
-            sheet.cell(row=line, column=index).value = row.get(column)
+            letter = get_column_letter(index)
+            sheet.cell(row=1, column=index, value=column).font = Font(bold=True)
+            sheet.column_dimensions[letter].width = COLUMN_WIDTHS.get(column, 14)
+            number_format = NUMBER_FORMATS.get(column, TEXT_FORMAT)
+            for line in range(2, LAST_ROW + 1):
+                sheet.cell(row=line, column=index).number_format = number_format
+            formula = DROPDOWNS.get(column)
+            if column in LONG_DROPDOWNS:
+                if column not in list_ranges:
+                    if lists is None:
+                        lists = workbook.create_sheet(LISTS_SHEET_NAME)
+                        lists.sheet_state = "hidden"
+                    list_column = get_column_letter(len(list_ranges) + 1)
+                    lists[f"{list_column}1"] = column
+                    for line, option in enumerate(LONG_DROPDOWNS[column], start=2):
+                        lists[f"{list_column}{line}"] = option
+                    last = len(LONG_DROPDOWNS[column]) + 1
+                    list_ranges[column] = f"{LISTS_SHEET_NAME}!${list_column}$2:${list_column}${last}"
+                formula = list_ranges[column]
+            if formula:
+                validation = DataValidation(
+                    type="list", formula1=formula, allow_blank=True,
+                    showErrorMessage=True, errorTitle=column, error="Escolha uma opção da lista.",
+                )
+                sheet.add_data_validation(validation)
+                validation.add(f"{letter}2:{letter}{LAST_ROW}")
+
+        for line, row in enumerate(rows, start=2):
+            for index, column in enumerate(columns, start=1):
+                sheet.cell(row=line, column=index).value = row.get(column)
     workbook.save(path)
 
 
 if __name__ == "__main__":
-    write_workbook([EXAMPLE_ROW, FOREIGN_EXAMPLE_ROW, ISS_WITHHELD_EXAMPLE_ROW], Path(TEMPLATE_PATH))
+    write_workbook(Path(TEMPLATE_PATH),
+                   [(SHEET_NAME, INVOICE_COLUMNS, [EXAMPLE_ROW, FOREIGN_EXAMPLE_ROW, ISS_WITHHELD_EXAMPLE_ROW])])
     print("Modelo de notas gerado em", TEMPLATE_PATH)
-    write_workbook([COMPANY_EXAMPLE_ROW], Path(COMPANIES_TEMPLATE_PATH), COMPANIES_SHEET_NAME, COMPANY_TEMPLATE_COLUMNS)
+    write_workbook(Path(COMPANIES_TEMPLATE_PATH), [
+        (COMPANIES_SHEET_NAME, COMPANY_TEMPLATE_COLUMNS, [COMPANY_EXAMPLE_ROW]),
+        (SERVICES_SHEET_NAME, SERVICE_TEMPLATE_COLUMNS, SERVICE_EXAMPLE_ROWS),
+    ])
     print("Modelo de empresas gerado em", COMPANIES_TEMPLATE_PATH)

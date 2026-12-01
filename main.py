@@ -398,8 +398,10 @@ def main():
     pending, emitted, suspects = emission_log.split_pending(invoices)
     for invoice, entry in emitted:
         work_site = f" | obra {invoice.work_site.key()}" if invoice.work_site else ""
+        service = f" | serviço {invoice.service_name}" if invoice.service_name else ""
         print(f"Pulando (registrada como {entry['status']!r} em {entry['emitted_at']}): "
-              f"{invoice.taker_label} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}{work_site}")
+              f"{invoice.taker_label} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}"
+              f"{service}{work_site}")
     if emitted:
         print(f"{len(emitted)} nota(s) já registrada(s) em {EMISSION_LOG_PATH}; {len(pending)} a emitir")
     if suspects:
@@ -440,6 +442,11 @@ def main():
             rates += f" (ISS retido {', '.join(iss_rates)})"
         print(f"{certificate.holder} ({cnpj}): {len(issuer_invoices)} nota(s), alíquota {rates}, "
               f"certificado válido até {certificate.not_after:%d/%m/%Y}")
+        # Serviço da aba Serviços usado em cada nota, para conferir a escolha antes de emitir
+        if any(invoice.service_name for invoice in issuer_invoices):
+            for invoice in issuer_invoices:
+                print(f"  {invoice.taker_label} | R$ {format_decimal(invoice.amount)} | "
+                      f"serviço {invoice.service_name or '(nenhum)'} | código {invoice.service_code}")
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
