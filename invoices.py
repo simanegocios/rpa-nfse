@@ -141,11 +141,15 @@ OPTIONAL_COLUMNS = ("codigo_nbs",)
 # Vazio de propósito: com a planilha de empresas, a célula vazia herda o valor do serviço
 # ou da empresa, então "-" é o jeito de dizer "esta nota não tem NBS"
 EXPLICIT_EMPTY = "-"
+# Colunas obrigatórias em que "-" também vale: o código complementar municipal só existe
+# nos municípios que o cadastraram (em Nova Lima/MG o portal nem mostra o campo). A
+# célula vazia continua sendo erro, para um código esquecido não passar em silêncio
+REQUIRED_DASH_COLUMNS = ("codigo_complementar_municipal",)
 # Colunas em que "-" vale em qualquer nível (Notas, Serviços, Empresas): as opcionais e as
 # dos blocos, onde ele desliga o valor dos níveis de baixo. Numa coluna obrigatória o "-"
-# deixaria o campo vazio, então lá ele continua sendo erro
+# deixaria o campo vazio, então lá ele continua sendo erro (exceto em REQUIRED_DASH_COLUMNS)
 DASH_COLUMNS = (*OPTIONAL_COLUMNS, TAKER_LOCATION_COLUMN, *OPTIONAL_FOREIGN_TAKER_COLUMNS, SERVICE_COUNTRY_COLUMN,
-                *FOREIGN_TRADE_COLUMNS, *ISS_WITHHOLDING_COLUMNS, *WORK_SITE_COLUMNS)
+                *FOREIGN_TRADE_COLUMNS, *ISS_WITHHOLDING_COLUMNS, *WORK_SITE_COLUMNS, *REQUIRED_DASH_COLUMNS)
 # Colunas que as abas Empresas e Serviços podem completar; as outras são ignoradas
 # (ex.: razao_social, só para a pessoa identificar a linha)
 LEVEL_COLUMNS = (*INHERITABLE_COLUMNS, *COMPANY_OPTIONAL_COLUMNS)
@@ -412,6 +416,17 @@ def parse_nbs_code(value: object) -> str:
     return code.replace(".", "")
 
 
+def parse_service_code(value: object) -> str:
+    # O portal mostra o código com pontos ("17.06.01 - Propaganda...") e o script escolhe
+    # o resultado que contém o código: "170601" achava a opção na busca, mas não casava
+    # com o texto. Aceita com ou sem pontos (e sem espaços) e devolve sempre com pontos
+    code = re.sub(r"\s", "", parse_text(value))
+    if not re.fullmatch(r"\d{2}\.\d{2}\.\d{2}|\d{6}", code):
+        raise ValueError(f"código de tributação nacional inválido: {value!r} (use o formato 17.06.01 ou 170601)")
+    digits = code.replace(".", "")
+    return f"{digits[:2]}.{digits[2:4]}.{digits[4:]}"
+
+
 def parse_municipal_code(value: object) -> str:
     # O script procura a opção do portal pelo texto do código: um espaço no meio, comum
     # ao colar de uma página ou PDF (inclusive o não separável), faria a busca esperar
@@ -598,6 +613,7 @@ PARSERS: dict[str, Callable[[object], object]] = {
     "municipio_prestacao": parse_city_state,
     "codigo_nbs": parse_nbs_code,
     "codigo_complementar_municipal": parse_municipal_code,
+    "codigo_tributacao_nacional": parse_service_code,
     "valor": parse_two_decimals,
     "iss_retido": parse_yes_no,
     "iss_retido_por": choice_parser(ISS_WITHHELD_BY),
@@ -892,7 +908,8 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
             position = (f"Linha {level.line} ({column}): a coluna não está na aba {level.sheet_name}" if cells is None
                         else f"Linha {cells[0].row}, coluna {cells[0].column_letter} ({column}): a célula está vazia")
             raise InvoiceReadError(f"{level.source}{position}" + (f", mas {reason}" if reason else ""))
-        value = read_field(*cells, column, column_parser(column, cells[0]), required, source=level.source)
+        value = read_field(*cells, column, column_parser(column, cells[0]), required, source=level.source,
+                           allow_dash=True if column in REQUIRED_DASH_COLUMNS else None)
         if level.source and value != "":
             from_companies = True
         return value
