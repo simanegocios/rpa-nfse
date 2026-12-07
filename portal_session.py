@@ -3,6 +3,8 @@
 Escolhe o certificado (menu ou CNPJ no argumento), confere o .pfx, abre o
 navegador já logado e, se pedido, salva os downloads numa pasta definitiva.
 Fica fora do main.py (fluxo de emissão) e do certificates.py (sem navegador).
+
+Importado por: open_portal.py e record_session.py.
 """
 
 from contextlib import contextmanager

@@ -4,6 +4,8 @@ Script auxiliar, só leitura, separado do fluxo de emissão. Loga com cada
 certificado, lê o painel "Últimas NFS-e emitidas nos últimos 30 dias" da home
 do Emissor Nacional e gera uma planilha de relatório. Nunca emite nada, nunca
 toca no hCaptcha (a home não exige) e não imprime senhas no console.
+
+Script de linha de comando; usa certificates.py, config.py e portal.py.
 """
 
 import argparse

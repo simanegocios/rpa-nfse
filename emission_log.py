@@ -1,3 +1,14 @@
+"""Registro das NFS-e emitidas, para não emitir a mesma nota duas vezes.
+
+Um .xlsx por ambiente em DANFSE_DIR (aba Registro). EmissionLog.split_pending
+separa as notas da planilha em pendentes, já registradas e possíveis
+duplicatas; EmissionLog.record grava cada nota logo após a emissão. A
+identidade da nota fica em identity; as colunas, em COLUMNS e nas constantes
+logo abaixo dela.
+
+Importado por: main.py. Regras detalhadas: CLAUDE.md, item emission_log.py.
+"""
+
 import os
 import re
 import time

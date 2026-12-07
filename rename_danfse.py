@@ -1,3 +1,10 @@
+"""Renomeia os DANFSe já baixados em DANFSE_DIR, com a mesma regra do main.py.
+
+Uso: python rename_danfse.py. Quem já está no padrão fica igual.
+
+Script de linha de comando; usa danfse.py e config.py (não exige AMBIENTE).
+"""
+
 from danfse import rename_danfse
 from config import DANFSE_DIR
 

@@ -1,3 +1,9 @@
+"""Lista de países do Emissor Nacional (código ISO alfa-2 -> nome exibido no portal).
+
+Importado por: invoices.py (country_parser), main.py (BRAZIL) e build_templates.py
+(lista suspensa de países).
+"""
+
 # Países do Emissor Nacional (código ISO 3166 alfa-2 -> nome exibido no portal), copiados
 # da lista "País" do tomador no exterior em 11/2026. O portal usa o código como value
 # das opções; a planilha aceita o código ou o nome. O Brasil não está aqui: ele só

@@ -1,3 +1,26 @@
+"""Leitura e validação da planilha de notas (e da planilha de empresas).
+
+Transforma cada linha da aba Notas num Invoice, completado pelas abas Serviços e
+Empresas (Notas -> Serviço -> Empresa). Todo erro de formato sai aqui, antes de
+abrir o navegador, com a linha e a coluna da célula.
+
+Partes principais, na ordem do arquivo:
+- catálogo de colunas (COLUMNS e os grupos *_COLUMNS) e listas do portal
+  (texto exibido -> value da opção);
+- modelos: WorkSite, ForeignTaker, ForeignTrade, IssWithholding, Invoice;
+- parsers de um valor de célula (parse_*, choice_parser, country_parser) e a
+  tabela PARSERS / column_parser;
+- regras comuns da célula: read_cell, read_field (acrescentam a posição ao erro);
+- planilha de empresas: KeyedSheet, CompanySheet, ServiceSheet, Companies;
+- montagem da nota: parse_row (herança por nível), parse_work_site,
+  choose_service;
+- abertura do arquivo e ponto de entrada: open_workbook(s), load_invoices.
+
+Importado por: main.py, emission_log.py, certificates.py (parse_cnpj),
+build_templates.py e portal_session.py. Para adicionar uma coluna, veja o
+roteiro no CLAUDE.md.
+"""
+
 import re
 import unicodedata
 from dataclasses import dataclass, field

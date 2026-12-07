@@ -5,6 +5,8 @@ abre com a senha, se o CNPJ de dentro do certificado bate com a chave do mapa
 e se o certificado está na validade. Mostra uma linha por certificado e um
 resumo no final. Só lê: nada é gravado e as senhas não aparecem no console.
 Sai com código 1 se algum certificado tiver problema.
+
+Script de linha de comando; usa certificates.py e config.py (não exige AMBIENTE).
 """
 
 import sys

@@ -1,3 +1,23 @@
+"""Fluxo de emissão de NFS-e no Emissor Nacional (script principal: python main.py).
+
+Lê a planilha de notas (e a de empresas), pula as já registradas, confere os
+certificados e, para cada emissor, faz login e preenche a DPS etapa por etapa.
+Com EMIT_NFSE=true emite, registra e baixa o DANFSe; com false, para na revisão.
+
+Partes principais, na ordem do arquivo:
+- helpers por tipo de componente do portal: select_chosen*, search_select2,
+  select_select2, select_city, check_radio;
+- etapas da DPS: fill_people_step, fill_service_step, fill_values_step e os
+  blocos fill_foreign_taker, fill_foreign_trade, fill_work_site,
+  fill_iss_withholding; fill_invoice junta as três etapas até a revisão;
+- emissão: emit_step, read_access_key, download_danfse, emit_invoice;
+- main(): skip_registered, print_issuer_summary e o laço por emissor.
+
+Ninguém importa este módulo. A configuração vem de config.py e o login de
+portal.py. Os contornos do portal estão explicados nos comentários e no
+CLAUDE.md ("Particularidades do portal").
+"""
+
 import os
 import re
 from decimal import Decimal
