@@ -461,10 +461,11 @@ def main():
             for invoice in issuer_invoices:
                 fill_invoice(page, invoice)
                 if not EMIT_NFSE:
-                    # Modo de conferência: para na revisão sem emitir; clique em
-                    # "Resume" no Inspector para seguir para a próxima nota
-                    print("EMIT_NFSE desligado: conferindo a revisão sem emitir")
-                    page.pause()
+                    # Modo de conferência: para na revisão sem emitir e espera o Enter no
+                    # terminal. O Inspector (page.pause) ficou só no record_session.py, que
+                    # é quem grava fluxos novos
+                    print(f"EMIT_NFSE desligado: conferindo a revisão sem emitir ({invoice.taker_label})")
+                    input("Confira a revisão no navegador e tecle Enter para seguir para a próxima nota...")
                     continue
                 try:
                     emit_step(page)

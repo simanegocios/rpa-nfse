@@ -117,7 +117,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 - `main.py`: todo o fluxo no navegador.
   - As notas são agrupadas por `issuer_cnpj` na ordem da primeira aparição. Cada emissor ganha um contexto novo (`open_context`) e um login próprio, porque o Playwright só aceita um certificado por origem em cada contexto. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
   - Para cada nota, `fill_invoice`: `fill_people_step` (com `fill_foreign_taker` no exterior) → `fill_service_step` (com `fill_foreign_trade` e `fill_work_site` no fim) → `fill_values_step` (com `fill_iss_withholding` na retenção). Depois, `emit_step` + `download_danfse`.
-  - `fill_invoice` para na tela de revisão, sem `page.pause()` e sem emitir. É o ponto de entrada para testes de integração; o `page.pause()` do modo de conferência fica no `main()`.
+  - `fill_invoice` para na tela de revisão, sem pausa e sem emitir. É o ponto de entrada para testes de integração; a espera do modo de conferência fica no `main()`.
   - Helpers por tipo de componente do portal:
     - `select_chosen` / `select_chosen_by_text` para Chosen.js: setam o `<select>` escondido via jQuery e disparam `change`.
     - `select_chosen_option`: como `select_chosen`, mas espera a opção existir e falha listando as opções. O jQuery aceita um `value` inexistente sem erro. A espera também cobre a troca de etapa, porque o "Avançar" não espera a página nova.
@@ -131,7 +131,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 - `INVOICES_PATH`: a planilha `.xlsx` de entrada (em `solicitacoes/`; só `*.exemplo.xlsx` vai para o Git). Outra extensão aborta na leitura.
 - `COMPANIES_PATH` (opcional): a planilha de empresas (abas Empresas e, opcional, Serviços), normalmente `solicitacoes/empresas.xlsx`. Sem ela, o comportamento é o de antes. A alíquota do Simples pode ficar em Empresas, mas muda todo mês (RBT12): o resumo por emissor mostra a alíquota usada para ser conferida.
 - `EMIT_NFSE`:
-  - `false` (padrão), modo de conferência: preenche tudo, para na tela de revisão e chama `page.pause()`. Clique em "Resume" no Inspector para seguir para a próxima nota.
+  - `false` (padrão), modo de conferência: preenche tudo, para na tela de revisão e espera um Enter no terminal para seguir para a próxima nota. O Inspector não abre: gravar fluxos é papel do `record_session.py`.
   - `true`: **emite de verdade** (definitivo) e baixa o DANFSe em `DANFSE_DIR` (`notas-emitidas/`).
 
 ## Particularidades do portal (não óbvias pelo código)
