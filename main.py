@@ -1,4 +1,5 @@
 import os
+import re
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable
@@ -358,6 +359,23 @@ def emit_step(page: Page):
     page.get_by_text("A NFS-e foi gerada com sucesso").wait_for(timeout=60_000)
 
 
+# Chave de acesso da NFS-e Nacional: 50 dígitos. As bordas evitam pegar um pedaço de
+# um número maior
+ACCESS_KEY_PATTERN = re.compile(r"(?<!\d)\d{50}(?!\d)")
+
+
+def read_access_key(page: Page) -> str:
+    # Tela de sucesso da emissão: a chave aparece antes do download do DANFSe. Procura no
+    # texto da página para não depender do id do elemento. Nunca levanta exceção: a nota
+    # já saiu e precisa ser registrada mesmo sem a chave
+    try:
+        match = ACCESS_KEY_PATTERN.search(page.locator("body").inner_text(timeout=10_000))
+    except Exception as error:
+        print(f"AVISO: não foi possível ler a tela de sucesso: {error}")
+        return ""
+    return match.group() if match else ""
+
+
 def download_danfse(page: Page, dest_dir: Path) -> Path:
     # O download do DANFSe exige hCaptcha: o script espera a pessoa resolver o
     # desafio na janela do navegador e só então confirma e salva o PDF
@@ -476,7 +494,16 @@ def main():
                     print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_label}. Ela foi registrada "
                           f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
                     raise
-                emission_log.record(invoice, STATUS_EMITTED)
+                access_key = read_access_key(page)
+                emission_log.record(invoice, STATUS_EMITTED, access_key)
+                if not access_key:
+                    # A nota saiu e está no registro, então não será emitida de novo. Para
+                    # aqui para alguém olhar a tela antes das próximas notas
+                    raise SystemExit(
+                        f"A nota para {invoice.taker_label} foi emitida e registrada em {EMISSION_LOG_PATH}, mas a "
+                        f"chave de acesso não foi encontrada na tela de sucesso. Copie a chave do portal para a "
+                        f"coluna chave_acesso, baixe o DANFSe pelo portal e rode de novo para as próximas notas")
+                print("Chave de acesso:", access_key)
                 try:
                     print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
                 except BaseException:

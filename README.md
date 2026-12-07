@@ -111,6 +111,7 @@ Cada nota emitida é gravada em `notas-emitidas/registro-de-nfse-emitidas-produc
 
 - A nota é reconhecida por emissor, competência, tomador, código municipal, valor e obra (CEP e número). Duas notas iguais em obras diferentes são notas diferentes. Corrigir a descrição não faz a nota ser emitida de novo, nem mover um valor da aba Notas para a planilha de empresas.
 - Se uma nota bate com o registro em tudo menos no código municipal, o script para antes de abrir o navegador e lista as notas. Confira no portal: se a nota já saiu, corrija o código; se é outra nota, apague ou ajuste a linha do registro.
+- A coluna `chave_acesso` guarda a chave de acesso de cada nota, lida da tela de sucesso logo depois da emissão. Se o script não encontrar a chave, ele registra a nota sem ela e para: copie a chave do portal para o registro, baixe o DANFSe pelo portal e rode de novo para as próximas notas.
 - Uma nota com situação `a confirmar` teve o clique em emitir, mas o portal não confirmou o sucesso. Confira no portal: se ela não foi emitida, apague a linha do registro e rode de novo.
 - Para emitir de propósito uma nota que já está no registro, apague a linha correspondente.
 - Feche o registro no Excel antes de rodar. Se ele for aberto durante a execução, o script espera o arquivo ser fechado para gravar a nota.

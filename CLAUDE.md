@@ -109,7 +109,8 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - Possível duplicata: `split_pending` também devolve as notas pendentes que batem com uma linha **não usada** do registro em tudo menos o código municipal (caso típico: o código mudou em Empresas e uma planilha antiga rodou de novo). O `main.py` para antes de abrir o navegador. Só as linhas que sobraram contam, para duas notas legítimas que só diferem no serviço não serem bloqueadas.
   - Cada nota é gravada **logo após** o `emit_step`, antes do captcha. Se o `emit_step` falha, a nota é gravada como `a confirmar`, porque o clique pode ter emitido mesmo sem a mensagem de sucesso. As duas situações são puladas nas próximas execuções; para emitir de novo, apague a linha do registro.
   - Com `EMIT_NFSE=false` as notas registradas também são puladas, mas nada é gravado.
-  - As colunas `obra` e `tomador_exterior` vieram depois (`LATER_COLUMNS`): registro antigo sem elas é lido com elas vazias e ganha o cabeçalho na próxima gravação.
+  - As colunas `obra`, `tomador_exterior` e `chave_acesso` vieram depois (`LATER_COLUMNS`): registro antigo sem elas é lido com elas vazias e ganha o cabeçalho na próxima gravação.
+  - `chave_acesso`: a chave da NFS-e, lida da tela de sucesso por `read_access_key` (no `main.py`) logo depois do `emit_step`. Fica fora da identidade da nota e pode ficar vazia (notas `a confirmar` e as registradas antes da coluna). Se a chave não é encontrada, a nota é registrada sem ela e o `main.py` para, antes do download, para alguém olhar a tela.
   - `documento_tomador` e `codigo_complementar_municipal` podem ficar vazios (tomador ou prestação no exterior), mas uma linha sem documento e sem `tomador_exterior` é erro.
 - `danfse.py`: lê o texto do PDF com a `pypdf` e renomeia o DANFSe para `NFSe <número> - <prestador> x <tomador>.pdf`.
   - `download_danfse` renomeia logo depois de salvar. Se a leitura falhar ou o nome já existir, o PDF fica com o nome da chave de acesso e o script só avisa. Nunca sobrescreve.
@@ -153,6 +154,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 
   Na revisão aparecem "Tipo de Retenção", "Alíquota aplicada" e "ISSQN (Retido)". No XML ficam `tpRetISSQN` e `pAliq`.
 - O radio "Informar alíquota do Simples Nacional" (`ValorTributos.TipoValorTributos` = 4) fica em `#pnlOpcaoParaEPP`, painel exibido só a optante do Simples (ME/EPP), com e sem retenção. O `#ValorTributos_AliquotaSN` vira o `pTotTribSN` do XML.
+- **Chave de acesso**: a tela de sucesso da emissão ("A NFS-e foi gerada com sucesso") mostra a chave de 50 dígitos antes do download do DANFSe. `read_access_key` procura `\d{50}` no texto da página, sem depender do id do elemento.
 - O código NBS é buscado no portal sem os pontos (`1.2301.22.00` vira `123012200`). `parse_nbs_code` aceita as duas formas na planilha e devolve só os dígitos. Quando a célula está vazia, o campo não é preenchido. O NBS fica fora da identidade da nota no registro, como a descrição.
 
 ### Ainda não suportado (o script levanta `NotImplementedError` de propósito)
