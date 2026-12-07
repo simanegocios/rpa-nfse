@@ -373,21 +373,27 @@ def emit_step(page: Page):
     page.get_by_text("A NFS-e foi gerada com sucesso").wait_for(timeout=60_000)
 
 
-# Chave de acesso da NFS-e Nacional: 50 dígitos, seguidos ou em grupos separados por
-# espaço. As bordas evitam pegar um pedaço de um número maior
-ACCESS_KEY_PATTERN = re.compile(r"(?<!\d)(?:\d ?){49}\d(?!\d)")
-# Tempo para a chave aparecer depois da mensagem de sucesso
-ACCESS_KEY_TIMEOUT_MS = 30_000
+# Chave de acesso da NFS-e Nacional: 50 caracteres. Na produção (versão anterior) são só
+# dígitos; na versão 1.8.0.0 (homologação, 12/2026) o fim tem letras maiúsculas
+# (ex.: ...0000CGBU7). As bordas evitam pegar um pedaço de um texto maior
+ACCESS_KEY = r"(?<![0-9A-Za-z])([0-9A-Z]{50})(?![0-9A-Za-z])"
+# Onde a chave aparece na tela de sucesso: depois do rótulo "Chave de Acesso:" e nos
+# links "Baixar XML"/"Baixar DANFSe"/"Visualizar NFS-e" (.../Notas/Download/NFSe/<chave>).
+# A chave com letras só é aceita num desses contextos, para não confundir com outro
+# código de 50 caracteres. Por último, 50 dígitos em qualquer lugar da página: é a busca
+# que funcionava na produção, mantida caso o rótulo ou os links sejam outros lá
+ACCESS_KEY_PATTERNS = [
+    re.compile(r"Chave de Acesso:\s*" + ACCESS_KEY),
+    re.compile(r"/Notas/(?:Download/NFSe|Download/DANFSe|Visualizar/Index)/" + ACCESS_KEY),
+    re.compile(r"(?<!\d)(\d{50})(?!\d)"),
+]
 
 
-def page_text_with_fields(page: Page) -> str:
-    # Texto visível, valores dos campos (inner_text não inclui o value de um input) e o
-    # endereço da página, onde o portal pode levar a chave
+def page_text_with_links(page: Page) -> str:
+    # Texto visível e endereços dos links da página
     return page.evaluate("""() => [
         document.body.innerText,
-        ...[...document.querySelectorAll('input, textarea')].map(field => field.value),
         ...[...document.querySelectorAll('a[href]')].map(link => link.href),
-        location.href,
     ].join('\\n')""")
 
 
@@ -406,31 +412,18 @@ def save_page_snapshot(page: Page, name: str) -> Path | None:
 
 
 def read_access_key(page: Page) -> str:
-    # Tela de sucesso da emissão: a chave aparece antes do download do DANFSe. Procura no
-    # texto da página, nos campos e nos links para não depender do id do elemento. Na
-    # versão 1.8.0.0 a mensagem de sucesso pode aparecer antes da chave, por isso tenta
-    # de novo até ACCESS_KEY_TIMEOUT_MS. Nunca levanta exceção: a nota já saiu e precisa
-    # ser registrada mesmo sem a chave
-    deadline = time.monotonic() + ACCESS_KEY_TIMEOUT_MS / 1000
-    while True:
-        try:
-            match = ACCESS_KEY_PATTERN.search(page_text_with_fields(page))
+    # Tela de sucesso da emissão: a chave aparece junto com a mensagem de sucesso, antes
+    # do download do DANFSe. Procura no texto e nos links da página para não depender do
+    # id do elemento. Nunca levanta exceção: a nota já saiu e precisa ser registrada
+    # mesmo sem a chave; nesse caso salva a tela para diagnóstico
+    try:
+        text = page_text_with_links(page)
+        for pattern in ACCESS_KEY_PATTERNS:
+            match = pattern.search(text)
             if match:
-                return match.group().replace(" ", "")
-        except Exception as error:
-            # A página pode estar navegando: o evaluate falha e a próxima tentativa lê a nova
-            last_error = error
-        else:
-            last_error = None
-        if time.monotonic() >= deadline:
-            break
-        try:
-            page.wait_for_timeout(500)
-        except Exception as error:
-            last_error = error
-            break
-    if last_error:
-        print(f"AVISO: não foi possível ler a tela de sucesso: {last_error}")
+                return match.group(1)
+    except Exception as error:
+        print(f"AVISO: não foi possível ler a tela de sucesso: {error}")
     snapshot = save_page_snapshot(page, "tela-sucesso-sem-chave")
     if snapshot:
         print(f"A tela de sucesso foi salva em {snapshot}.png e .html para diagnóstico")

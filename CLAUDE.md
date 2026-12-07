@@ -48,7 +48,7 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 .venv\Scripts\python.exe -m playwright codegen <url>
 ```
 
-O projeto não tem testes automatizados, lint nem build. A validação é feita rodando contra a **homologação** com `EMIT_NFSE=false`.
+O projeto não tem testes automatizados, lint nem build. A validação é feita rodando contra a **homologação** (Produção Restrita, sem valor fiscal). Lá o Claude Code está autorizado a abrir o portal com o `open_portal.py` (CNPJ do emissor da nota de teste ou outro do mapa de certificados), rodar o `main.py` e **emitir notas de teste** para investigar problemas; só o download do DANFSe/XML depende de uma pessoa, por causa do hCaptcha. Na **produção**, nunca emitir: só `EMIT_NFSE=false` (para na revisão), e a emissão real fica com o usuário.
 
 ## Arquitetura
 
@@ -168,7 +168,7 @@ O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos 
 
   Na revisão aparecem "Tipo de Retenção", "Alíquota aplicada" e "ISSQN (Retido)". No XML ficam `tpRetISSQN` e `pAliq`.
 - O radio "Informar alíquota do Simples Nacional" (`ValorTributos.TipoValorTributos` = 4) fica em `#pnlOpcaoParaEPP`, painel exibido só a optante do Simples (ME/EPP), com e sem retenção. O `#ValorTributos_AliquotaSN` vira o `pTotTribSN` do XML.
-- **Chave de acesso**: a tela de sucesso da emissão ("A NFS-e foi gerada com sucesso") mostra a chave de 50 dígitos antes do download do DANFSe. `read_access_key` procura os 50 dígitos (seguidos ou em grupos separados por espaço) no texto da página, nos valores dos campos, nos links e no endereço, sem depender do id do elemento. Tenta de novo por até 30 s (`ACCESS_KEY_TIMEOUT_MS`), porque na homologação 1.8.0.0 a chave não foi encontrada logo depois da mensagem de sucesso. Sem a chave, salva a tela (PNG e HTML) em `DANFSE_DIR` como `tela-sucesso-sem-chave-<data>` para diagnóstico.
+- **Chave de acesso**: a tela de sucesso da emissão ("A NFS-e foi gerada com sucesso") mostra a chave de 50 caracteres antes do download do DANFSe, depois do rótulo "Chave de Acesso:" e nos links "Baixar XML"/"Baixar DANFSe" (`/Notas/Download/DANFSe/<chave>`). Na produção ela tem só dígitos; na versão 1.8.0.0 (homologação) termina com letras maiúsculas (ex.: `...0000CGBU7`). `read_access_key` aceita a chave com letras só depois do rótulo ou num desses links e, por último, 50 dígitos em qualquer lugar da página, sem depender do id do elemento. Sem a chave, salva a tela (PNG e HTML) em `DANFSE_DIR` como `tela-sucesso-sem-chave-<data>` para diagnóstico. O download continua igual na 1.8.0.0: o link abre a janela "Validação de usuário" com o hCaptcha e o botão "Confirmar".
 - O código NBS é buscado no portal sem os pontos (`1.2301.22.00` vira `123012200`). `parse_nbs_code` aceita as duas formas na planilha e devolve só os dígitos. Quando a célula está vazia, o campo não é preenchido. O NBS fica fora da identidade da nota no registro, como a descrição.
 
 ### Ainda não suportado (o script levanta `NotImplementedError` de propósito)
