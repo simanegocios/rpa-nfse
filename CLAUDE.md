@@ -98,7 +98,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - O CNPJ é lido do SubjectAltName (otherName OID `2.16.76.1.3.3`, padrão ICP-Brasil), com o CN `RAZAO SOCIAL:CNPJ` como segunda fonte.
   - A `cryptography` abre os `.pfx` legados (RC2/3DES) e os recriptografa em AES **só na memória**. O Playwright recebe bytes (`pfx`), não o caminho.
   - `read_certificate_map` devolve as entradas boas e os erros sem abortar. É o que o `check_certificates.py` usa para listar a situação de todos.
-- `portal_session.py`: sessão interativa compartilhada pelo `record_session.py` e pelo `open_portal.py`. Fica fora do `main.py` (fluxo de emissão) e do `certificates.py` (sem Playwright). Importa `open_context` e `login` do `main.py`.
+- `portal_session.py`: sessão interativa compartilhada pelo `record_session.py` e pelo `open_portal.py`. Fica fora do `main.py` (fluxo de emissão) e do `certificates.py` (sem Playwright). Importa `open_context` e `login` do `portal.py`, e `CERTS_MAP_PATH` do `config.py`.
   - `logged_in_session(cnpj)`: escolhe o certificado (`choose_cnpj`, menu pelo nome do `.pfx`) e confere com `prepare_certificates` antes de abrir o navegador. Depois abre o contexto, faz o login e entrega `(certificate, context, page)`.
   - `save_downloads(context, dest_dir)`: salva com `save_as` todo download da página e das abas novas do contexto, com o nome sugerido pelo portal. Nunca sobrescreve: acrescenta ` (2)`, ` (3)`… Feito para ser reaproveitado no download de XML em lote.
   - `wait_until_closed(context)`: espera, sem tempo limite, a pessoa fechar todas as abas.
@@ -115,9 +115,13 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 - `danfse.py`: lê o texto do PDF com a `pypdf` e renomeia o DANFSe para `NFSe <número> - <prestador> x <tomador>.pdf`.
   - `download_danfse` renomeia logo depois de salvar. Se a leitura falhar ou o nome já existir, o PDF fica com o nome da chave de acesso e o script só avisa. Nunca sobrescreve.
   - `rename_danfse.py` aplica o mesmo a todos os PDFs de `DANFSE_DIR`, para os baixados antes.
+- `config.py`: carrega o `.env` e expõe o que não depende do ambiente: `DANFSE_DIR`, `CERTS_MAP_PATH`, `COMPANIES_PATH` e `EMIT_NFSE`. Não exige `AMBIENTE`, por isso os scripts sem navegador (`check_certificates.py`, `rename_danfse.py`) importam só dele.
+- `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.
 - `main.py`: todo o fluxo no navegador.
   - As notas são agrupadas por `issuer_cnpj` na ordem da primeira aparição. Cada emissor ganha um contexto novo (`open_context`) e um login próprio, porque o Playwright só aceita um certificado por origem em cada contexto. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
-  - Para cada nota, `fill_invoice`: `fill_people_step` (com `fill_foreign_taker` no exterior) → `fill_service_step` (com `fill_foreign_trade` e `fill_work_site` no fim) → `fill_values_step` (com `fill_iss_withholding` na retenção). Depois, `emit_step` + `download_danfse`.
+  - Para cada nota, `fill_invoice`: `fill_people_step` (com `fill_foreign_taker` no exterior) → `fill_service_step` (com `fill_foreign_trade` e `fill_work_site` no fim) → `fill_values_step` (com `fill_iss_withholding` na retenção). Depois, `emit_invoice`.
+  - `main()` é o roteiro: carrega as planilhas → `skip_registered` (pula as notas do registro e para nas possíveis duplicatas) → `prepare_certificates` → `print_issuer_summary` → laço por emissor e por nota.
+  - `emit_invoice` concentra a ordem que impede nota duplicada ou sem registro: `emit_step` (na falha, grava `a confirmar` e para) → `read_access_key` → `record` como `emitida` (sem a chave, para) → `download_danfse`. Mantenha essa ordem ao acrescentar passos depois da emissão.
   - `fill_invoice` para na tela de revisão, sem pausa e sem emitir. É o ponto de entrada para testes de integração; a espera do modo de conferência fica no `main()`.
   - Helpers por tipo de componente do portal:
     - `select_chosen` / `select_chosen_by_text` para Chosen.js: setam o `<select>` escondido via jQuery e disparam `change`.
@@ -126,6 +130,8 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
     - `check_radio`: os radios repetem o id, então o clique é no `<label>`.
 
 ### Configuração (`.env`, ver `.env.example`)
+
+O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos pelo `portal.py`; `DPS_PEOPLE_URL_*` e `INVOICES_PATH`, pelo `main.py`; `PORTAL_*`, pelo `check_emissions.py`.
 
 - `AMBIENTE=homologacao|producao` escolhe o sufixo das variáveis (`CERT_ORIGIN_HOMOLOGACAO`, `DPS_PEOPLE_URL_PRODUCAO` etc.). Um valor inválido aborta o script.
 - `CERTS_MAP_PATH` (padrão `./certificados/certificados.json`): o mapa `{"<cnpj>": {"pfx": "...", "passphrase": "..."}}`, com o `pfx` relativo à pasta do JSON. O formato está em `certificados/certificados.exemplo.json`, o único arquivo dessa pasta que vai para o Git.
@@ -167,6 +173,22 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 - Dedução/redução da base do ISSQN está fixa em "Não". Com Simples Nacional a pergunta costuma vir travada e já respondida, mas para alguns serviços (ex.: 17.06.01 na produção) ela vem habilitada e sem resposta, e o "Avançar" não sai da etapa. Por isso `fill_values_step` responde quando o radio está habilitado e sem resposta. Na homologação (11/2026), a pergunta se chama `ISSQN.HaAjusteValorBC` (painel `#AjusteBC`), e não `ISSQN.HaDeducaoReducao`, e vem habilitada e sem resposta. O script trata os dois nomes.
 
 Para suportar um caso novo, o usuário grava o preenchimento com o Playwright Inspector/codegen e cola a gravação. A tarefa é traduzir para os helpers existentes, descartando cliques que só conferem texto na tela e qualquer interação com o hCaptcha.
+
+## Como adicionar uma coluna da planilha
+
+Cada lugar abaixo é uma decisão sobre a coluna. Confira todos:
+
+1. `invoices.py`:
+   - o grupo: `COLUMNS` (obrigatória no cabeçalho) ou uma tupla de bloco (`WORK_SITE_COLUMNS`, `FOREIGN_TAKER_COLUMNS`, `FOREIGN_TRADE_COLUMNS`, `ISS_WITHHOLDING_COLUMNS`…), opcional no cabeçalho;
+   - opcional no cabeçalho de Empresas/Serviços: `COMPANY_OPTIONAL_COLUMNS`;
+   - herança célula a célula (`CELL_INHERITED_OPTIONAL_COLUMNS`) ou em bloco (lida com `block_origins` no `parse_row`);
+   - se `-` vale: `DASH_COLUMNS` (opcional ou de bloco) ou `REQUIRED_DASH_COLUMNS` (obrigatória);
+   - o parser em `PARSERS` (texto livre não precisa) ou em `column_parser`, quando depende do formato da célula (%);
+   - a leitura no `parse_row` e o campo no `Invoice` (ou no dataclass do bloco).
+2. `build_templates.py`: a posição (`FIRST_COLUMNS`, `with_iss_columns`, `COMPANY_TEMPLATE_COLUMNS`, `SERVICE_TEMPLATE_COLUMNS`), `NUMBER_FORMATS` (o padrão é Texto), `COLUMN_WIDTHS`, `DROPDOWNS` ou `LONG_DROPDOWNS` e as linhas de exemplo. Depois, rode `build_templates.py` e versione os dois modelos.
+3. `main.py`: o preenchimento na etapa (`fill_*`), com o helper do tipo de componente.
+4. `emission_log.py`: só se a coluna fizer parte da identidade da nota. Coluna nova no registro vai em `COLUMNS`, `LATER_COLUMNS` e, se puder ficar vazia, `OPTIONAL_COLUMNS`.
+5. Este arquivo: a regra da coluna em `invoices.py` e, se houver, a particularidade do portal.
 
 ## Certificados A1
 
