@@ -168,7 +168,7 @@ O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos 
 
   Na revisão aparecem "Tipo de Retenção", "Alíquota aplicada" e "ISSQN (Retido)". No XML ficam `tpRetISSQN` e `pAliq`.
 - O radio "Informar alíquota do Simples Nacional" (`ValorTributos.TipoValorTributos` = 4) fica em `#pnlOpcaoParaEPP`, painel exibido só a optante do Simples (ME/EPP), com e sem retenção. O `#ValorTributos_AliquotaSN` vira o `pTotTribSN` do XML.
-- **Chave de acesso**: a tela de sucesso da emissão ("A NFS-e foi gerada com sucesso") mostra a chave de 50 dígitos antes do download do DANFSe. `read_access_key` procura `\d{50}` no texto da página, sem depender do id do elemento.
+- **Chave de acesso**: a tela de sucesso da emissão ("A NFS-e foi gerada com sucesso") mostra a chave de 50 dígitos antes do download do DANFSe. `read_access_key` procura os 50 dígitos (seguidos ou em grupos separados por espaço) no texto da página, nos valores dos campos, nos links e no endereço, sem depender do id do elemento. Tenta de novo por até 30 s (`ACCESS_KEY_TIMEOUT_MS`), porque na homologação 1.8.0.0 a chave não foi encontrada logo depois da mensagem de sucesso. Sem a chave, salva a tela (PNG e HTML) em `DANFSE_DIR` como `tela-sucesso-sem-chave-<data>` para diagnóstico.
 - O código NBS é buscado no portal sem os pontos (`1.2301.22.00` vira `123012200`). `parse_nbs_code` aceita as duas formas na planilha e devolve só os dígitos. Quando a célula está vazia, o campo não é preenchido. O NBS fica fora da identidade da nota no registro, como a descrição.
 
 ### Ainda não suportado (o script levanta `NotImplementedError` de propósito)

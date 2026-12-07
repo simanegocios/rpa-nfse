@@ -20,6 +20,7 @@ CLAUDE.md ("Particularidades do portal").
 
 import os
 import re
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable
@@ -372,21 +373,68 @@ def emit_step(page: Page):
     page.get_by_text("A NFS-e foi gerada com sucesso").wait_for(timeout=60_000)
 
 
-# Chave de acesso da NFS-e Nacional: 50 dígitos. As bordas evitam pegar um pedaço de
-# um número maior
-ACCESS_KEY_PATTERN = re.compile(r"(?<!\d)\d{50}(?!\d)")
+# Chave de acesso da NFS-e Nacional: 50 dígitos, seguidos ou em grupos separados por
+# espaço. As bordas evitam pegar um pedaço de um número maior
+ACCESS_KEY_PATTERN = re.compile(r"(?<!\d)(?:\d ?){49}\d(?!\d)")
+# Tempo para a chave aparecer depois da mensagem de sucesso
+ACCESS_KEY_TIMEOUT_MS = 30_000
+
+
+def page_text_with_fields(page: Page) -> str:
+    # Texto visível, valores dos campos (inner_text não inclui o value de um input) e o
+    # endereço da página, onde o portal pode levar a chave
+    return page.evaluate("""() => [
+        document.body.innerText,
+        ...[...document.querySelectorAll('input, textarea')].map(field => field.value),
+        ...[...document.querySelectorAll('a[href]')].map(link => link.href),
+        location.href,
+    ].join('\\n')""")
+
+
+def save_page_snapshot(page: Page, name: str) -> Path | None:
+    # Guarda a tela (PNG) e o HTML em DANFSE_DIR para investigar uma tela que o script
+    # não reconheceu. Nunca levanta exceção: é só diagnóstico
+    try:
+        DANFSE_DIR.mkdir(parents=True, exist_ok=True)
+        base = DANFSE_DIR / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+        page.screenshot(path=base.with_suffix(".png"), full_page=True)
+        base.with_suffix(".html").write_text(page.content(), encoding="utf-8")
+        return base
+    except Exception as error:
+        print(f"AVISO: não foi possível salvar a tela para diagnóstico: {error}")
+        return None
 
 
 def read_access_key(page: Page) -> str:
     # Tela de sucesso da emissão: a chave aparece antes do download do DANFSe. Procura no
-    # texto da página para não depender do id do elemento. Nunca levanta exceção: a nota
-    # já saiu e precisa ser registrada mesmo sem a chave
-    try:
-        match = ACCESS_KEY_PATTERN.search(page.locator("body").inner_text(timeout=10_000))
-    except Exception as error:
-        print(f"AVISO: não foi possível ler a tela de sucesso: {error}")
-        return ""
-    return match.group() if match else ""
+    # texto da página, nos campos e nos links para não depender do id do elemento. Na
+    # versão 1.8.0.0 a mensagem de sucesso pode aparecer antes da chave, por isso tenta
+    # de novo até ACCESS_KEY_TIMEOUT_MS. Nunca levanta exceção: a nota já saiu e precisa
+    # ser registrada mesmo sem a chave
+    deadline = time.monotonic() + ACCESS_KEY_TIMEOUT_MS / 1000
+    while True:
+        try:
+            match = ACCESS_KEY_PATTERN.search(page_text_with_fields(page))
+            if match:
+                return match.group().replace(" ", "")
+        except Exception as error:
+            # A página pode estar navegando: o evaluate falha e a próxima tentativa lê a nova
+            last_error = error
+        else:
+            last_error = None
+        if time.monotonic() >= deadline:
+            break
+        try:
+            page.wait_for_timeout(500)
+        except Exception as error:
+            last_error = error
+            break
+    if last_error:
+        print(f"AVISO: não foi possível ler a tela de sucesso: {last_error}")
+    snapshot = save_page_snapshot(page, "tela-sucesso-sem-chave")
+    if snapshot:
+        print(f"A tela de sucesso foi salva em {snapshot}.png e .html para diagnóstico")
+    return ""
 
 
 def download_danfse(page: Page, dest_dir: Path) -> Path:
