@@ -1,3 +1,14 @@
+"""Registro das NFS-e emitidas, para não emitir a mesma nota duas vezes.
+
+Um .xlsx por ambiente em DANFSE_DIR (aba Registro). EmissionLog.split_pending
+separa as notas da planilha em pendentes, já registradas e possíveis
+duplicatas; EmissionLog.record grava cada nota logo após a emissão. A
+identidade da nota fica em identity; as colunas, em COLUMNS e nas constantes
+logo abaixo dela.
+
+Importado por: main.py. Regras detalhadas: CLAUDE.md, item emission_log.py.
+"""
+
 import os
 import re
 import time
@@ -34,25 +45,28 @@ COLUMNS = {
     "competence_date": "data_competencia", "taker_document": "documento_tomador",
     "municipal_code": "codigo_complementar_municipal", "amount": "valor",
     "description": "descricao_do_servico", "work_site": "obra", "foreign_taker": "tomador_exterior",
+    "access_key": "chave_acesso",
 }
 # Colunas acrescentadas depois da primeira versão do registro: um arquivo antigo sem
 # elas continua valendo (lidas como vazias) e ganha o cabeçalho na próxima gravação
-LATER_COLUMNS = {"work_site", "foreign_taker"}
+LATER_COLUMNS = {"work_site", "foreign_taker", "access_key"}
 # Fora destas colunas tudo é Texto, para o Excel não cortar zeros à esquerda se a
 # pessoa redigitar um documento
 NUMBER_FORMATS = {"emitted_at": "dd/mm/yyyy hh:mm:ss", "competence_date": "dd/mm/yyyy", "amount": "#,##0.00"}
 TEXT_FORMAT = "@"
 COLUMN_WIDTHS = {
     "emitted_at": 20, "issuer_cnpj": 18, "competence_date": 16, "taker_document": 20,
-    "municipal_code": 30, "description": 60, "work_site": 22, "foreign_taker": 36,
+    "municipal_code": 30, "description": 60, "work_site": 22, "foreign_taker": 36, "access_key": 56,
 }
 # Só estas colunas podem ficar vazias: as outras formam a identidade da nota, e
 # ignorar uma linha incompleta faria a nota ser emitida de novo
 # (a obra fica vazia nas notas sem obra). O documento fica vazio com tomador no exterior,
 # que é identificado pelo tomador_exterior; load recusa a linha sem nenhum dos dois. O
-# código municipal fica vazio com prestação no exterior
+# código municipal fica vazio com prestação no exterior. A chave de acesso fica vazia nas
+# notas "a confirmar" e nas registradas antes da coluna existir; ela não faz parte da
+# identidade da nota
 OPTIONAL_COLUMNS = {"emitted_at", "status", "description", "work_site", "taker_document", "foreign_taker",
-                    "municipal_code"}
+                    "municipal_code", "access_key"}
 
 
 def timestamp_text(value: object) -> str:
@@ -63,7 +77,7 @@ PARSERS = {
     "emitted_at": timestamp_text, "status": parse_text, "issuer_cnpj": document_text,
     "competence_date": parse_competence_date, "taker_document": document_text,
     "municipal_code": parse_text, "amount": parse_two_decimals,
-    "description": parse_text, "work_site": parse_text, "foreign_taker": parse_text,
+    "description": parse_text, "work_site": parse_text, "foreign_taker": parse_text, "access_key": parse_text,
 }
 
 
@@ -236,7 +250,7 @@ class EmissionLog:
                 suspects.append((invoice, rows.pop(0)))
         return pending, emitted, suspects
 
-    def record(self, invoice: Invoice, status: str):
+    def record(self, invoice: Invoice, status: str, access_key: str = ""):
         row = {
             "emitted_at": datetime.now().replace(microsecond=0),
             "status": status,
@@ -248,6 +262,7 @@ class EmissionLog:
             "description": invoice.description,
             "work_site": work_site_key(invoice),
             "foreign_taker": foreign_taker_key(invoice),
+            "access_key": access_key,
         }
         # A nota já foi emitida: desistir de gravar faria ela sair de novo na próxima
         # execução, então espera a pessoa fechar o arquivo no Excel

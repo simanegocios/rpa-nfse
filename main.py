@@ -1,10 +1,30 @@
+"""Fluxo de emissão de NFS-e no Emissor Nacional (script principal: python main.py).
+
+Lê a planilha de notas (e a de empresas), pula as já registradas, confere os
+certificados e, para cada emissor, faz login e preenche a DPS etapa por etapa.
+Com EMIT_NFSE=true emite, registra e baixa o DANFSe; com false, para na revisão.
+
+Partes principais, na ordem do arquivo:
+- helpers por tipo de componente do portal: select_chosen*, search_select2,
+  select_select2, select_city, check_radio;
+- etapas da DPS: fill_people_step, fill_service_step, fill_values_step e os
+  blocos fill_foreign_taker, fill_foreign_trade, fill_work_site,
+  fill_iss_withholding; fill_invoice junta as três etapas até a revisão;
+- emissão: emit_step, read_access_key, download_danfse, emit_invoice;
+- main(): skip_registered, print_issuer_summary e o laço por emissor.
+
+Ninguém importa este módulo. A configuração vem de config.py e o login de
+portal.py. Os contornos do portal estão explicados nos comentários e no
+CLAUDE.md ("Particularidades do portal").
+"""
+
 import os
+import re
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable
 
-from dotenv import load_dotenv
-from playwright.sync_api import Browser, Locator, Page, sync_playwright
+from playwright.sync_api import Locator, Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from certificates import Certificate, prepare_certificates
@@ -13,54 +33,15 @@ from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
 from invoices import (LOCATION_ABROAD, LOCATION_BRAZIL, WITHHELD_BY_TAKER, Invoice, IssWithholding, load_invoices,
                       normalize_text)
+# O .env é lido em config.py; o ambiente (AMBIENTE) e o login, em portal.py
+from config import CERTS_MAP_PATH, COMPANIES_PATH, DANFSE_DIR, EMIT_NFSE
+from portal import ENV_SUFFIX, ENVIRONMENT, login, open_context
 
-# Carrega as variáveis de ambiente do arquivo .env (certificado, senha, etc.)
-load_dotenv()
-
-# Ambiente do portal: AMBIENTE=homologacao ou producao no .env; escolhe o
-# sufixo das variáveis (ex.: CERT_ORIGIN_HOMOLOGACAO ou CERT_ORIGIN_PRODUCAO)
-ENVIRONMENTS = {"homologacao": "HOMOLOGACAO", "producao": "PRODUCAO"}
-ENVIRONMENT = os.environ.get("AMBIENTE", "").strip().lower()
-if ENVIRONMENT not in ENVIRONMENTS:
-    raise ValueError(f"AMBIENTE inválido no .env: {ENVIRONMENT!r} (use homologacao ou producao)")
-ENV_SUFFIX = ENVIRONMENTS[ENVIRONMENT]
-
-# Origem que exige o certificado: apenas esquema + host, SEM caminho
-CERT_ORIGIN = os.environ[f"CERT_ORIGIN_{ENV_SUFFIX}"]
-CERT_LOGIN_URL = f"{CERT_ORIGIN}/EmissorNacional/Certificado"
 DPS_PEOPLE_URL = os.environ[f"DPS_PEOPLE_URL_{ENV_SUFFIX}"]
-# Emissão é definitiva: só clica em emitir com EMIT_NFSE=true no .env
-EMIT_NFSE = os.environ.get("EMIT_NFSE", "false").strip().lower() == "true"
-DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
 # Registro das notas emitidas, um por ambiente, ao lado dos DANFSe
 EMISSION_LOG_PATH = DANFSE_DIR / f"registro-de-nfse-emitidas-{ENVIRONMENT}.xlsx"
-# Mapa CNPJ do emissor -> .pfx e senha (fora do Git, em certificados/)
-CERTS_MAP_PATH = Path(os.environ.get("CERTS_MAP_PATH", "./certificados/certificados.json"))
-# Planilha opcional com os dados fixos de cada emissor; vazio = só a planilha de notas
-COMPANIES_PATH = os.environ.get("COMPANIES_PATH", "").strip() or None
 # Tempo máximo para a pessoa resolver o hCaptcha do download do DANFSe
 CAPTCHA_TIMEOUT_MS = 5 * 60 * 1000
-
-
-def open_context(browser: Browser, certificate: Certificate):
-    # Cria um contexto isolado com o certificado A1; o Playwright o apresenta
-    # no handshake TLS, então o seletor de certificados do Chrome não aparece.
-    # Só cabe um certificado por origem, por isso há um contexto por emissor
-    return browser.new_context(
-        client_certificates=[{
-            "origin": CERT_ORIGIN,
-            "pfx": certificate.pfx,
-            "passphrase": certificate.passphrase,
-        }],
-        # ignore_https_errors=True,  # apenas se houver erro de cadeia ICP-Brasil
-    )
-
-
-def login(page: Page):
-    # Vai direto para a rota de login por certificado (alternativa: abrir Login e clicar no botão)
-    page.goto(CERT_LOGIN_URL)
-    page.wait_for_load_state("networkidle")
-    print(page.url, page.title())
 
 
 def select_chosen(page: Page, select_id: str, value: str):
@@ -358,6 +339,23 @@ def emit_step(page: Page):
     page.get_by_text("A NFS-e foi gerada com sucesso").wait_for(timeout=60_000)
 
 
+# Chave de acesso da NFS-e Nacional: 50 dígitos. As bordas evitam pegar um pedaço de
+# um número maior
+ACCESS_KEY_PATTERN = re.compile(r"(?<!\d)\d{50}(?!\d)")
+
+
+def read_access_key(page: Page) -> str:
+    # Tela de sucesso da emissão: a chave aparece antes do download do DANFSe. Procura no
+    # texto da página para não depender do id do elemento. Nunca levanta exceção: a nota
+    # já saiu e precisa ser registrada mesmo sem a chave
+    try:
+        match = ACCESS_KEY_PATTERN.search(page.locator("body").inner_text(timeout=10_000))
+    except Exception as error:
+        print(f"AVISO: não foi possível ler a tela de sucesso: {error}")
+        return ""
+    return match.group() if match else ""
+
+
 def download_danfse(page: Page, dest_dir: Path) -> Path:
     # O download do DANFSe exige hCaptcha: o script espera a pessoa resolver o
     # desafio na janela do navegador e só então confirma e salva o PDF
@@ -384,17 +382,9 @@ def download_danfse(page: Page, dest_dir: Path) -> Path:
         return path
 
 
-def main():
-    print(f"Ambiente: {ENVIRONMENT} | Emissão: {'LIGADA' if EMIT_NFSE else 'desligada'}")
-    invoices = load_invoices(os.environ["INVOICES_PATH"], COMPANIES_PATH)
-    print(f"{len(invoices)} nota(s) carregada(s) de {os.environ['INVOICES_PATH']}")
-    if COMPANIES_PATH:
-        completed = sum(invoice.from_companies for invoice in invoices)
-        print(f"{completed} nota(s) completada(s) com dados de {COMPANIES_PATH}")
-
+def skip_registered(emission_log: EmissionLog, invoices: list[Invoice]) -> list[Invoice]:
     # Pula as notas que já constam no registro deste ambiente (execução anterior
-    # interrompida ou planilha rodada de novo)
-    emission_log = EmissionLog(EMISSION_LOG_PATH)
+    # interrompida ou planilha rodada de novo) e devolve as que faltam emitir
     pending, emitted, suspects = emission_log.split_pending(invoices)
     for invoice, entry in emitted:
         work_site = f" | obra {invoice.work_site.key()}" if invoice.work_site else ""
@@ -416,20 +406,11 @@ def main():
             f"{len(suspects)} nota(s) parecem já ter sido emitidas com outro código complementar municipal. "
             f"Confira no portal: se a nota já saiu, corrija o código na planilha; se é outra nota, "
             f"apague ou ajuste a linha correspondente em {EMISSION_LOG_PATH}")
-    if not pending:
-        print("Nada a emitir.")
-        return
-    if EMIT_NFSE:
-        emission_log.ensure_writable()
+    return pending
 
-    # Agrupa as notas por emissor, na ordem em que cada CNPJ aparece na planilha
-    invoices_by_issuer: dict[str, list[Invoice]] = {}
-    for invoice in pending:
-        invoices_by_issuer.setdefault(invoice.issuer_cnpj, []).append(invoice)
 
-    # Confere todos os certificados antes de abrir o navegador: um CNPJ errado
-    # ou certificado vencido para a execução antes de qualquer emissão
-    certificates = prepare_certificates(CERTS_MAP_PATH, list(invoices_by_issuer))
+def print_issuer_summary(certificates: dict[str, Certificate], invoices_by_issuer: dict[str, list[Invoice]]):
+    # Resumo por emissor, antes de abrir o navegador, para a pessoa conferir o que vai sair
     for cnpj, issuer_invoices in invoices_by_issuer.items():
         certificate = certificates[cnpj]
         # A alíquota efetiva do Simples muda todo mês: mostrá-la ajuda a notar um valor
@@ -448,6 +429,63 @@ def main():
                 print(f"  {invoice.taker_label} | R$ {format_decimal(invoice.amount)} | "
                       f"serviço {invoice.service_name or '(nenhum)'} | código {invoice.service_code}")
 
+
+def emit_invoice(page: Page, invoice: Invoice, emission_log: EmissionLog):
+    # Emite a nota que está na tela de revisão. A ordem é o que impede nota duplicada ou
+    # sem registro: emitir -> registrar (com a chave) -> só então baixar o DANFSe, que
+    # depende de uma pessoa resolver o captcha e pode falhar sem afetar o registro
+    try:
+        emit_step(page)
+    except BaseException:
+        # O clique em emitir pode ter funcionado mesmo sem a mensagem de
+        # sucesso: registra como "a confirmar" para não emitir de novo
+        emission_log.record(invoice, STATUS_UNCONFIRMED)
+        print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_label}. Ela foi registrada "
+              f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
+        raise
+    access_key = read_access_key(page)
+    emission_log.record(invoice, STATUS_EMITTED, access_key)
+    if not access_key:
+        # A nota saiu e está no registro, então não será emitida de novo. Para
+        # aqui para alguém olhar a tela antes das próximas notas
+        raise SystemExit(
+            f"A nota para {invoice.taker_label} foi emitida e registrada em {EMISSION_LOG_PATH}, mas a "
+            f"chave de acesso não foi encontrada na tela de sucesso. Copie a chave do portal para a "
+            f"coluna chave_acesso, baixe o DANFSe pelo portal e rode de novo para as próximas notas")
+    print("Chave de acesso:", access_key)
+    try:
+        print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
+    except BaseException:
+        print(f"A nota para {invoice.taker_label} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
+        raise
+
+
+def main():
+    print(f"Ambiente: {ENVIRONMENT} | Emissão: {'LIGADA' if EMIT_NFSE else 'desligada'}")
+    invoices = load_invoices(os.environ["INVOICES_PATH"], COMPANIES_PATH)
+    print(f"{len(invoices)} nota(s) carregada(s) de {os.environ['INVOICES_PATH']}")
+    if COMPANIES_PATH:
+        completed = sum(invoice.from_companies for invoice in invoices)
+        print(f"{completed} nota(s) completada(s) com dados de {COMPANIES_PATH}")
+
+    emission_log = EmissionLog(EMISSION_LOG_PATH)
+    pending = skip_registered(emission_log, invoices)
+    if not pending:
+        print("Nada a emitir.")
+        return
+    if EMIT_NFSE:
+        emission_log.ensure_writable()
+
+    # Agrupa as notas por emissor, na ordem em que cada CNPJ aparece na planilha
+    invoices_by_issuer: dict[str, list[Invoice]] = {}
+    for invoice in pending:
+        invoices_by_issuer.setdefault(invoice.issuer_cnpj, []).append(invoice)
+
+    # Confere todos os certificados antes de abrir o navegador: um CNPJ errado
+    # ou certificado vencido para a execução antes de qualquer emissão
+    certificates = prepare_certificates(CERTS_MAP_PATH, list(invoices_by_issuer))
+    print_issuer_summary(certificates, invoices_by_issuer)
+
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
 
@@ -461,26 +499,13 @@ def main():
             for invoice in issuer_invoices:
                 fill_invoice(page, invoice)
                 if not EMIT_NFSE:
-                    # Modo de conferência: para na revisão sem emitir; clique em
-                    # "Resume" no Inspector para seguir para a próxima nota
-                    print("EMIT_NFSE desligado: conferindo a revisão sem emitir")
-                    page.pause()
+                    # Modo de conferência: para na revisão sem emitir e espera o Enter no
+                    # terminal. O Inspector (page.pause) ficou só no record_session.py, que
+                    # é quem grava fluxos novos
+                    print(f"EMIT_NFSE desligado: conferindo a revisão sem emitir ({invoice.taker_label})")
+                    input("Confira a revisão no navegador e tecle Enter para seguir para a próxima nota...")
                     continue
-                try:
-                    emit_step(page)
-                except BaseException:
-                    # O clique em emitir pode ter funcionado mesmo sem a mensagem de
-                    # sucesso: registra como "a confirmar" para não emitir de novo
-                    emission_log.record(invoice, STATUS_UNCONFIRMED)
-                    print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_label}. Ela foi registrada "
-                          f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
-                    raise
-                emission_log.record(invoice, STATUS_EMITTED)
-                try:
-                    print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
-                except BaseException:
-                    print(f"A nota para {invoice.taker_label} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
-                    raise
+                emit_invoice(page, invoice, emission_log)
 
             context.close()
 

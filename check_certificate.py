@@ -10,6 +10,8 @@ Uso:
 
 Sem a senha no argumento, ela é pedida no terminal, sem eco: assim ela não
 fica no histórico do PowerShell.
+
+Script de linha de comando; usa certificates.py (não lê o .env).
 """
 
 import argparse

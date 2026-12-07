@@ -1,3 +1,11 @@
+"""Renomeia o PDF do DANFSe para "NFSe <número> - <prestador> x <tomador>.pdf".
+
+Lê o texto do PDF com a pypdf (read_pdf_lines, read_number, read_section_name)
+e renomeia sem nunca sobrescrever (rename_danfse).
+
+Importado por: main.py (logo após o download) e rename_danfse.py (PDFs antigos).
+"""
+
 import re
 from pathlib import Path
 

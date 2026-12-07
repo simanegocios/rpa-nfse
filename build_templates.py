@@ -1,3 +1,14 @@
+"""Gera os modelos solicitacoes/notas.exemplo.xlsx e solicitacoes/empresas.exemplo.xlsx.
+
+Uso: python build_templates.py. As colunas e a ordem de cada aba ficam em
+INVOICE_COLUMNS, COMPANY_TEMPLATE_COLUMNS e SERVICE_TEMPLATE_COLUMNS; formatos,
+larguras e listas suspensas em NUMBER_FORMATS, COLUMN_WIDTHS, DROPDOWNS e
+LONG_DROPDOWNS; as linhas de exemplo em *_EXAMPLE_ROW(S); write_workbook grava.
+
+Ninguém importa este módulo. As colunas vêm de invoices.py: ao criar uma
+coluna lá, acrescente-a aqui e rode o script de novo.
+"""
+
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path

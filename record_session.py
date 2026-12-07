@@ -1,3 +1,12 @@
+"""Abre o portal já logado com o Playwright Inspector, para gravar um fluxo novo.
+
+Uso: python record_session.py [cnpj]. Sem o CNPJ, mostra o menu de certificados.
+A gravação serve para mapear campos novos do portal e traduzi-los para os
+helpers do main.py. O que é feito na janela vale de verdade.
+
+Script de linha de comando; usa portal_session.py.
+"""
+
 import sys
 
 from portal_session import logged_in_session

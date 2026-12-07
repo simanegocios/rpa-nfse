@@ -7,11 +7,14 @@ limite: o script termina quando a janela do navegador é fechada.
 
 O hCaptcha (ex.: no download do DANFSe) é sempre resolvido pela pessoa: o
 script nunca interage com ele.
+
+Script de linha de comando; usa portal_session.py, config.py e portal.py.
 """
 
 import sys
 
-from main import DANFSE_DIR, ENVIRONMENT
+from config import DANFSE_DIR
+from portal import ENVIRONMENT
 from portal_session import logged_in_session, save_downloads, wait_until_closed
 
 

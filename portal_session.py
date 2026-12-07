@@ -3,6 +3,8 @@
 Escolhe o certificado (menu ou CNPJ no argumento), confere o .pfx, abre o
 navegador já logado e, se pedido, salva os downloads numa pasta definitiva.
 Fica fora do main.py (fluxo de emissão) e do certificates.py (sem navegador).
+
+Importado por: open_portal.py e record_session.py.
 """
 
 from contextlib import contextmanager
@@ -14,7 +16,8 @@ from playwright.sync_api import Error as PlaywrightError
 
 from certificates import Certificate, load_certificate_map, prepare_certificates
 from invoices import parse_cnpj
-from main import CERTS_MAP_PATH, ENVIRONMENT, login, open_context
+from config import CERTS_MAP_PATH
+from portal import ENVIRONMENT, login, open_context
 
 
 def choose_cnpj() -> str:

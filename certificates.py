@@ -1,3 +1,14 @@
+"""Mapa CNPJ -> certificado A1 (.pfx) e conferência dos certificados, sem navegador.
+
+load_certificate_map / read_certificate_map leem o certificados.json;
+open_certificate abre o .pfx, lê CNPJ, titular e validade e o recriptografa em
+AES na memória (para o Playwright aceitar .pfx legados); prepare_certificates
+confere os emissores de uma execução antes de abrir o navegador.
+
+Importado por: main.py, portal.py, portal_session.py, check_emissions.py,
+check_certificates.py e check_certificate.py.
+"""
+
 import json
 import re
 from dataclasses import dataclass

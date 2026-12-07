@@ -5,20 +5,17 @@ abre com a senha, se o CNPJ de dentro do certificado bate com a chave do mapa
 e se o certificado está na validade. Mostra uma linha por certificado e um
 resumo no final. Só lê: nada é gravado e as senhas não aparecem no console.
 Sai com código 1 se algum certificado tiver problema.
+
+Script de linha de comando; usa certificates.py e config.py (não exige AMBIENTE).
 """
 
-import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 from certificates import EXPIRY_WARNING_DAYS, CertificateError, open_certificate, read_certificate_map
-
-load_dotenv()
-# Mesmo padrão do main.py; importar do main exigiria AMBIENTE e as URLs do portal
-CERTS_MAP_PATH = Path(os.environ.get("CERTS_MAP_PATH", "./certificados/certificados.json"))
+# config.py não exige AMBIENTE nem as URLs do portal: este script roda sem eles
+from config import CERTS_MAP_PATH
 
 OK, EXPIRING, PROBLEM = "OK", "VENCE EM BREVE", "PROBLEMA"
 
