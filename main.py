@@ -11,7 +11,8 @@ from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
-from invoices import LOCATION_ABROAD, LOCATION_BRAZIL, Invoice, load_invoices, normalize_text
+from invoices import (LOCATION_ABROAD, LOCATION_BRAZIL, WITHHELD_BY_TAKER, Invoice, IssWithholding, load_invoices,
+                      normalize_text)
 
 # Carrega as variáveis de ambiente do arquivo .env (certificado, senha, etc.)
 load_dotenv()
@@ -292,28 +293,63 @@ def fill_values_step(page: Page, invoice: Invoice):
     page.locator("#Valores_ValorServico").fill(format_decimal(invoice.amount))
     # O Tab sai do campo; só então o portal habilita as perguntas do ISSQN
     page.locator("#Valores_ValorServico").press("Tab")
-    # Seção - ISSQN 
-    # Chech box - Há retenção do ISSQN pelo Tomador ou pelo Intermediário? (N/S)
-    if invoice.iss_withheld:
-        # Com retenção, o portal pede quem retém; esses campos ainda não foram mapeados
-        raise NotImplementedError("iss_retido = Sim ainda não é suportado")
-    check_radio(page, "ISSQN.HaRetencao", "0")
-    # Será aplicado algum tipo de Dedução/Redução à base de cálculo do ISSQN? "Não".
+    # Seção - ISSQN
+    # Há retenção do ISSQN pelo Tomador ou pelo Intermediário? (0 = Não, 1 = Sim)
+    if invoice.iss_withholding:
+        fill_iss_withholding(page, invoice.iss_withholding)
+    else:
+        check_radio(page, "ISSQN.HaRetencao", "0")
+    # Será aplicado algum tipo de Dedução/Redução (ou ajuste) à base de cálculo do ISSQN? "Não".
     # Com Simples Nacional o portal costuma travar a pergunta já respondida, mas para
     # alguns serviços (ex.: 17.06.01 na produção) ela vem habilitada e sem resposta, e o
-    # "Avançar" não sai da etapa. Dedução/redução não é suportada
-    deduction = page.locator('input[name="ISSQN.HaDeducaoReducao"][value="0"]')
-    if deduction.count() and deduction.is_enabled():
-        check_radio(page, "ISSQN.HaDeducaoReducao", "0")
+    # "Avançar" não sai da etapa. Na homologação (11/2026) a pergunta se chama
+    # HaAjusteValorBC (painel #AjusteBC) e vem habilitada também na retenção, por isso os
+    # dois nomes. Só responde se ninguém respondeu. Dedução/redução não é suportada
+    for name in ("ISSQN.HaDeducaoReducao", "ISSQN.HaAjusteValorBC"):
+        answer_no = page.locator(f'input[name="{name}"][value="0"]')
+        answered = page.locator(f'input[name="{name}"]:checked').count()
+        if answer_no.count() and answer_no.is_enabled() and not answered:
+            check_radio(page, name, "0")
     # Seção - Outros tributos
     # Situação Tributária do PIS/COFINS: "00 - Nenhum"
     select_chosen(page, "TributacaoFederal_PISCofins_SituacaoTributaria", "0")
     # Tipo de retenção do PIS/COFINS/CSLL: "0 - PIS/COFINS/CSLL Não Retidos"
     select_chosen(page, "TributacaoFederal_PISCofins_TipoRetencao", "0")
-    # Seção - Valor aproximado dos tributos: "Informar alíquota do Simples Nacional"
+    # Seção - Valor aproximado dos tributos: "Informar alíquota do Simples Nacional". A
+    # opção fica no painel #pnlOpcaoParaEPP, que o portal só mostra a optante do Simples
+    # (ME/EPP); aparece com e sem retenção. O valor vai para o pTotTribSN do XML
     check_radio(page, "ValorTributos.TipoValorTributos", "4")
     page.locator("#ValorTributos_AliquotaSN").fill(format_decimal(invoice.simples_rate))
     page.get_by_role("button", name="Avançar").click()
+
+
+def fill_iss_withholding(page: Page, withholding: IssWithholding):
+    # Retenção do ISSQN. No XML: tpRetISSQN = value do radio de quem retém (2 tomador,
+    # 3 intermediário) e pAliq = alíquota informada
+    if withholding.withheld_by != WITHHELD_BY_TAKER:
+        # A retenção pelo intermediário exige o intermediário na etapa Pessoas, que não é mapeado
+        raise NotImplementedError("iss_retido_por = Intermediário ainda não é suportado")
+    check_radio(page, "ISSQN.HaRetencao", "1")
+    # "Informe abaixo por quem o imposto será retido" só aparece depois do Sim
+    taker = page.locator('label:has(input[name="ISSQN.TipoRetencao"][value="2"])')
+    try:
+        taker.wait_for(state="visible", timeout=15_000)
+    except PlaywrightTimeoutError:
+        raise ValueError('O portal não mostrou a opção "Retido pelo Tomador" depois de marcar a retenção do ISSQN') from None
+    check_radio(page, "ISSQN.TipoRetencao", WITHHELD_BY_TAKER)
+    # Máscara de 2 casas, como o valor: format_decimal manda "2,00". O Tab sai do campo
+    # para o portal aplicar a máscara e recalcular o ISSQN antes das próximas perguntas
+    rate = page.locator("#ISSQN_AliquotaInformada")
+    rate.fill(format_decimal(withholding.rate))
+    rate.press("Tab")
+
+
+def fill_invoice(page: Page, invoice: Invoice):
+    # Preenche a DPS inteira e para na tela de revisão, sem emitir e sem pausar: é o
+    # ponto de entrada do main() e dos testes de integração
+    fill_people_step(page, invoice)
+    fill_service_step(page, invoice)
+    fill_values_step(page, invoice)
 
 
 def emit_step(page: Page):
@@ -362,8 +398,10 @@ def main():
     pending, emitted, suspects = emission_log.split_pending(invoices)
     for invoice, entry in emitted:
         work_site = f" | obra {invoice.work_site.key()}" if invoice.work_site else ""
+        service = f" | serviço {invoice.service_name}" if invoice.service_name else ""
         print(f"Pulando (registrada como {entry['status']!r} em {entry['emitted_at']}): "
-              f"{invoice.taker_label} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}{work_site}")
+              f"{invoice.taker_label} | {invoice.competence_date} | R$ {format_decimal(invoice.amount)}"
+              f"{service}{work_site}")
     if emitted:
         print(f"{len(emitted)} nota(s) já registrada(s) em {EMISSION_LOG_PATH}; {len(pending)} a emitir")
     if suspects:
@@ -397,8 +435,18 @@ def main():
         # A alíquota efetiva do Simples muda todo mês: mostrá-la ajuda a notar um valor
         # desatualizado na planilha de empresas antes de emitir
         rates = ", ".join(sorted({f"{format_decimal(invoice.simples_rate)}%" for invoice in issuer_invoices}))
+        # A alíquota do ISS retido do Simples também segue a faixa do RBT12
+        iss_rates = sorted({f"{format_decimal(invoice.iss_withholding.rate)}%"
+                            for invoice in issuer_invoices if invoice.iss_withholding})
+        if iss_rates:
+            rates += f" (ISS retido {', '.join(iss_rates)})"
         print(f"{certificate.holder} ({cnpj}): {len(issuer_invoices)} nota(s), alíquota {rates}, "
               f"certificado válido até {certificate.not_after:%d/%m/%Y}")
+        # Serviço da aba Serviços usado em cada nota, para conferir a escolha antes de emitir
+        if any(invoice.service_name for invoice in issuer_invoices):
+            for invoice in issuer_invoices:
+                print(f"  {invoice.taker_label} | R$ {format_decimal(invoice.amount)} | "
+                      f"serviço {invoice.service_name or '(nenhum)'} | código {invoice.service_code}")
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
@@ -411,9 +459,7 @@ def main():
             login(page)
 
             for invoice in issuer_invoices:
-                fill_people_step(page, invoice)
-                fill_service_step(page, invoice)
-                fill_values_step(page, invoice)
+                fill_invoice(page, invoice)
                 if not EMIT_NFSE:
                     # Modo de conferência: para na revisão sem emitir; clique em
                     # "Resume" no Inspector para seguir para a próxima nota
