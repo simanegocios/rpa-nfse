@@ -8,7 +8,7 @@ Partes principais, na ordem do arquivo:
 - helpers por tipo de componente do portal: select_chosen*, search_select2,
   select_select2, select_city, check_radio;
 - etapas da DPS: fill_people_step, fill_service_step, fill_values_step e os
-  blocos fill_foreign_taker, fill_foreign_trade, fill_work_site,
+  blocos fill_foreign_taker, fill_foreign_trade (com fill_currency), fill_work_site,
   fill_iss_withholding; fill_invoice junta as três etapas até a revisão;
 - emissão: emit_step, read_access_key, download_danfse, emit_invoice;
 - main(): skip_registered, print_issuer_summary e o laço por emissor.
@@ -31,6 +31,7 @@ from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
+from currencies import CURRENCIES
 from invoices import (LOCATION_ABROAD, LOCATION_BRAZIL, WITHHELD_BY_TAKER, Invoice, IssWithholding, load_invoices,
                       normalize_text)
 # O .env é lido em config.py; o ambiente (AMBIENTE) e o login, em portal.py
@@ -141,10 +142,23 @@ def fill_people_step(page: Page, invoice: Invoice):
     page.locator("#DataCompetencia").press("Tab")
     if page.locator('input[name="PreencherInfoIBSCBS"]:checked').count() == 0:
         answer_ibs_cbs(page, invoice)
+    # "Você irá emitir esta NFS-e como?": na produção (12/2026) "Prestador" vem marcado; na
+    # versão 1.8.0.0 do portal (homologação, 12/2026) vem sem resposta, e sem ela o tomador
+    # e o resto da etapa ficam desabilitados. Só marca se ninguém marcou
+    if page.locator('input[name="TipoEmitente"]:checked').count() == 0:
+        page.locator('input[name="TipoEmitente"]:enabled').first.wait_for(state="attached")
+        check_radio(page, "TipoEmitente", "1")
+    # O portal carrega os dados do emitente em segundo plano (RecuperarInfoEstabelecimento),
+    # depois da data ou da resposta acima. Avançar antes da resposta devolve a etapa com "Não
+    # foi possível recuperar informações do contribuinte". O wait_for_load_state("networkidle")
+    # não serve: a página já passou por esse estado ao carregar, e ele retorna na hora
+    page.wait_for_function("() => document.querySelector('#Prestador_Inscricao').value !== ''")
     select_chosen(page, "SimplesNacional_RegimeApuracaoTributosSN", invoice.simples_regime)
     if invoice.taker_location == LOCATION_BRAZIL:
-        # "Brasil" já vem marcado. O nome do tomador é somente leitura: o portal
-        # preenche a partir da busca do CPF/CNPJ
+        # "Brasil" costuma vir marcado (na 1.8.0.0, só depois do emitente); marca se não vier.
+        # O nome do tomador é somente leitura: o portal preenche a partir da busca do CPF/CNPJ
+        if not page.locator(f'input[name="Tomador.LocalDomicilio"][value="{LOCATION_BRAZIL}"]').is_checked():
+            check_radio(page, "Tomador.LocalDomicilio", LOCATION_BRAZIL)
         page.locator("#Tomador_Inscricao").fill(invoice.taker_document)
         page.locator("#btn_Tomador_Inscricao_pesquisar").click()
         page.wait_for_function("() => document.querySelector('#Tomador_Nome').value !== ''")
@@ -153,10 +167,6 @@ def fill_people_step(page: Page, invoice: Invoice):
     else:
         # Sem tomador o portal muda as etapas seguintes, e isso ainda não foi mapeado
         raise NotImplementedError("localizacao_tomador = Não informado ainda não é suportado")
-    # O portal carrega os dados do emitente em segundo plano (RecuperarInfoEstabelecimento).
-    # Avançar antes da resposta devolve a etapa com "Não foi possível recuperar informações
-    # do contribuinte"; no Brasil a busca do CPF/CNPJ dava esse tempo, no exterior não
-    page.wait_for_load_state("networkidle")
     page.get_by_role("button", name="Avançar").click()
 
 
@@ -219,12 +229,35 @@ def fill_foreign_trade(page: Page, invoice: Invoice):
                          f"Comércio Exterior\"; confira localizacao_tomador e pais_prestacao") from None
     select_chosen_option(page, "ComercioExterior_ModoPrestacao", trade.service_mode)
     select_chosen_option(page, "ComercioExterior_VinculoPrestacao", trade.party_link)
-    page.locator("#ComercioExterior_TipoMoeda").fill(trade.currency)
-    page.locator("#ComercioExterior_ValorServicoMoedaEstrangeira").fill(format_decimal(trade.foreign_amount))
+    fill_currency(page, trade.currency)
+    # Valor do serviço na moeda estrangeira. A 1.8.0.0 (homologação, 12/2026) trocou o campo
+    # "valor em moeda estrangeira" por "Valor Total da Fatura de Serviços"
+    amount = page.locator("#ComercioExterior_ValorServicoMoedaEstrangeira")
+    if not amount.count():
+        amount = page.locator("#ComercioExterior_ValorTotalFatura")
+    amount.fill(format_decimal(trade.foreign_amount))
     select_chosen_option(page, "ComercioExterior_MecanismoApoioPrestador", trade.provider_support)
     select_chosen_option(page, "ComercioExterior_MecanismoApoioTomador", trade.taker_support)
     select_chosen_option(page, "ComercioExterior_MovimentacaoTempBens", trade.temporary_goods)
     check_radio(page, "ComercioExterior.CompartilharComMDIC", "1" if trade.share_with_mdic else "0")
+
+
+def fill_currency(page: Page, currency: str):
+    # Moeda: campo de texto com o número ISO 4217 (produção, 12/2026) ou, na 1.8.0.0
+    # (homologação), lista Chosen cujo value é o código do Banco Central (dólar = 220; 840 é
+    # a rupia de Maurício). Na lista a opção é escolhida pela sigla do começo do texto
+    # ("USD - DOLAR DOS EUA"), nunca pelo número da planilha
+    field = page.locator("#ComercioExterior_TipoMoeda")
+    if field.evaluate("element => element.tagName") != "SELECT":
+        field.fill(CURRENCIES[currency][0])
+        return
+    options = page.locator("#ComercioExterior_TipoMoeda option")
+    texts = options.all_inner_texts()
+    for index, text in enumerate(texts):
+        if text.startswith(f"{currency} - "):
+            select_chosen(page, "ComercioExterior_TipoMoeda", options.nth(index).get_attribute("value"))
+            return
+    raise ValueError(f"A moeda {currency} não existe na lista do portal; opções: {', '.join(texts[1:]) or 'nenhuma'}")
 
 
 def fill_work_site(page: Page, invoice: Invoice):

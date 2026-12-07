@@ -36,6 +36,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.worksheet import Worksheet
 
 from countries import BRAZIL, COUNTRIES
+from currencies import CURRENCIES
 
 # Códigos aceitos no campo "Regime de apuração dos tributos no Simples Nacional"
 SIMPLES_REGIMES = {"1", "2", "3"}
@@ -240,7 +241,7 @@ class ForeignTrade:
     # Seção "Informações para Comércio Exterior"; os códigos são os values do portal
     service_mode: str
     party_link: str
-    currency: str  # código numérico ISO 4217 com 3 dígitos, ex.: 840 (dólar americano)
+    currency: str  # sigla ISO 4217, ex.: USD (ver currencies.py)
     foreign_amount: Decimal  # valor do serviço na moeda estrangeira
     provider_support: str
     taker_support: str
@@ -521,16 +522,25 @@ def country_parser(allow_brazil: bool) -> Callable[[object], str]:
     return parse
 
 
+CURRENCY_BY_NUMBER = {number: code for code, (number, _) in CURRENCIES.items()}
+
+
 def parse_currency_code(value: object) -> str:
-    # Código numérico ISO 4217, sempre com 3 dígitos (840 = dólar americano, 978 = euro).
-    # Completar com zeros é seguro aqui, ao contrário dos documentos: o código nunca tem
-    # outro tamanho, então 32 só pode ser 032 (peso argentino)
+    # Moeda pela sigla ISO 4217 (USD, EUR) ou pelo número ISO 4217 (840, 978); devolve a
+    # sigla, que o portal mostra na lista de moedas (ver currencies.py). Completar o número
+    # com zeros é seguro aqui, ao contrário dos documentos: o código nunca tem outro
+    # tamanho, então 32 só pode ser 032 (peso argentino)
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     text = str(value) if isinstance(value, int) else parse_text(value)
-    if not re.fullmatch(r"\d{1,3}", text):
-        raise ValueError(f"moeda inválida: {value!r} (use o código numérico de 3 dígitos, ex.: 840 para dólar, 978 para euro)")
-    return text.zfill(3)
+    if re.fullmatch(r"\d{1,3}", text):
+        code = CURRENCY_BY_NUMBER.get(text.zfill(3))
+    else:
+        code = text.upper() if text.upper() in CURRENCIES else None
+    if code is None:
+        raise ValueError(f"moeda inválida: {value!r} (use a sigla ou o número ISO 4217, ex.: USD ou 840 para dólar, "
+                         f"EUR ou 978 para euro)")
+    return code
 
 
 def document_text(value: object) -> str:
