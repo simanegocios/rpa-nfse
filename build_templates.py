@@ -19,6 +19,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from countries import COUNTRIES
+from currencies import CURRENCIES
 from invoices import (
     COLUMNS, COMPANIES_SHEET_NAME, COMPANIES_TEMPLATE_PATH, FOREIGN_TAKER_COLUMNS, FOREIGN_TRADE_COLUMNS,
     ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, NIF_REASONS, PARTY_LINKS, PROVIDER_SUPPORT, SERVICE_COUNTRY_COLUMN,
@@ -108,6 +109,8 @@ LONG_DROPDOWNS = {
     SERVICE_COUNTRY_COLUMN: ["Brasil", *COUNTRIES.values()],
     "modo_prestacao": list(SERVICE_MODES),
     "vinculo_partes": list(PARTY_LINKS),
+    # Siglas ISO 4217; a leitura também aceita o número (840), de planilhas antigas
+    "moeda": list(CURRENCIES),
     "mecanismo_apoio_prestador": list(PROVIDER_SUPPORT),
     "mecanismo_apoio_tomador": list(TAKER_SUPPORT),
     "movimentacao_temp_bens": list(TEMPORARY_GOODS),
@@ -150,7 +153,7 @@ FOREIGN_EXAMPLE_ROW = {
     SERVICE_COUNTRY_COLUMN: "Estados Unidos",
     "modo_prestacao": "Consumo no Exterior",
     "vinculo_partes": "Sem vínculo com o tomador/ Prestador",
-    "moeda": "840",
+    "moeda": "USD",
     "valor_moeda_estrangeira": Decimal("940.06"),
     "mecanismo_apoio_prestador": "Nenhum",
     "mecanismo_apoio_tomador": "Nenhum",

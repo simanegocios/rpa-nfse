@@ -48,7 +48,7 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 .venv\Scripts\python.exe -m playwright codegen <url>
 ```
 
-O projeto não tem testes automatizados, lint nem build. A validação é feita rodando contra a **homologação** com `EMIT_NFSE=false`.
+O projeto não tem testes automatizados, lint nem build. A validação é feita rodando contra a **homologação** (Produção Restrita, sem valor fiscal). Lá o Claude Code está autorizado a abrir o portal com o `open_portal.py` (CNPJ do emissor da nota de teste ou outro do mapa de certificados), rodar o `main.py` e **emitir notas de teste** para investigar problemas; só o download do DANFSe/XML depende de uma pessoa, por causa do hCaptcha. Na **produção**, nunca emitir: só `EMIT_NFSE=false` (para na revisão), e a emissão real fica com o usuário.
 
 ## Arquitetura
 
@@ -75,7 +75,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
       - País × município: o primeiro nível com `pais_prestacao` ou `municipio_prestacao` preenchido decide o país (com o município e sem país, Brasil; `-` no país também força o Brasil). No Brasil, município e código complementar vêm célula a célula. Com país estrangeiro, município e código dos níveis acima do que decidiu e os da nota são recusados; os do serviço ou da empresa que decidiu e os de baixo, ignorados (compatível com o país estrangeiro em Empresas de antes).
       - O comércio exterior vem célula a célula: o serviço (ou a empresa) fixa modo, vínculo, moeda e mecanismos, e a nota traz só `valor_moeda_estrangeira`.
     - As listas fechadas (`TAKER_LOCATIONS`, `NIF_REASONS`, `SERVICE_MODES`, `PARTY_LINKS`, `PROVIDER_SUPPORT`, `TAKER_SUPPORT`, `TEMPORARY_GOODS`) mapeiam o texto exibido no portal para o `value` da opção. `choice_parser` compara sem acento nem caixa (`normalize_text`) e devolve o `value`, que o navegador usa.
-    - País: `countries.py` (copiado do portal) e `country_parser`, que aceita o nome ("Estados Unidos") ou o código ISO alfa-2 ("US") e devolve o código. Moeda: `parse_currency_code`, código ISO 4217 numérico completado com zeros (`32` vira `032`), porque o código sempre tem 3 dígitos.
+    - País: `countries.py` (copiado do portal) e `country_parser`, que aceita o nome ("Estados Unidos") ou o código ISO alfa-2 ("US") e devolve o código. Moeda: `currencies.py` (siglas e nomes copiados da lista do portal, com o número da tabela oficial ISO 4217) e `parse_currency_code`, que aceita a sigla (`USD`, sem diferenciar maiúsculas) ou o número ISO 4217 (`840`; `32` vira `032`, porque o código sempre tem 3 dígitos) e devolve a sigla. O modelo usa a sigla, com lista suspensa.
     - `Invoice.taker_label` identifica o tomador nas mensagens: o documento ou "NOME (País)".
   - Retenção do ISSQN (`ISS_WITHHOLDING_COLUMNS`: `iss_retido_por`, `aliquota_iss_retido`): opcionais no cabeçalho (nas duas planilhas), lidas só com `iss_retido = Sim` e transformadas num `IssWithholding` (`Invoice.iss_withholding`; `None` sem retenção).
     - `iss_retido_por`: `Tomador` / `Intermediário` (`ISS_WITHHELD_BY`, com o `value` do radio, igual ao `tpRetISSQN` do XML: 2 e 3). Vazio vale Tomador. Intermediário é lido, mas o preenchimento levanta `NotImplementedError`.
@@ -116,6 +116,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - `download_danfse` renomeia logo depois de salvar. Se a leitura falhar ou o nome já existir, o PDF fica com o nome da chave de acesso e o script só avisa. Nunca sobrescreve.
   - `rename_danfse.py` aplica o mesmo a todos os PDFs de `DANFSE_DIR`, para os baixados antes.
 - `config.py`: carrega o `.env` e expõe o que não depende do ambiente: `DANFSE_DIR`, `CERTS_MAP_PATH`, `COMPANIES_PATH` e `EMIT_NFSE`. Não exige `AMBIENTE`, por isso os scripts sem navegador (`check_certificates.py`, `rename_danfse.py`) importam só dele.
+- `currencies.py`: sigla ISO 4217 → (número ISO 4217, nome no portal). Ver "Comércio exterior" em Particularidades do portal.
 - `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.
 - `main.py`: todo o fluxo no navegador.
   - As notas são agrupadas por `issuer_cnpj` na ordem da primeira aparição. Cada emissor ganha um contexto novo (`open_context`) e um login próprio, porque o Playwright só aceita um certificado por origem em cada contexto. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
@@ -143,6 +144,13 @@ O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos 
 
 ## Particularidades do portal (não óbvias pelo código)
 
+- **Versão 1.8.0.0 do portal (homologação desde 12/2026; a produção ainda não).** O script detecta cada diferença pela tela, não pelo `AMBIENTE`, para continuar funcionando quando a produção for atualizada:
+  - "Você irá emitir esta NFS-e como?" (`TipoEmitente`) vem sem resposta, e o resto da etapa Pessoas fica desabilitado até a resposta. `fill_people_step` marca "Prestador" (1) quando nada está marcado.
+  - Os dados do emitente (`RecuperarInfoEstabelecimento`) só carregam depois dessa resposta. Avançar antes devolve "Não foi possível recuperar informações do contribuinte", por isso o script espera `#Prestador_Inscricao` ficar preenchido (nos dois ambientes). `wait_for_load_state("networkidle")` não serve: retorna na hora, porque a página já passou por esse estado ao carregar.
+  - Com o tomador no Brasil, o radio "Brasil" é marcado se não vier marcado.
+  - A Moeda do comércio exterior virou lista Chosen cujo `value` é o **código do Banco Central** (dólar = `220`; `840` é a rupia de Maurício). `fill_currency` escolhe a opção pela sigla no começo do texto (`USD - DOLAR DOS EUA`); com o campo de texto da versão anterior, digita o número ISO.
+  - O campo do valor em moeda estrangeira (`#ComercioExterior_ValorServicoMoedaEstrangeira`) saiu; o script preenche "Valor Total da Fatura de Serviços" (`#ComercioExterior_ValorTotalFatura`) quando o antigo não existe. Confirmado no XML (12/2026): no layout 1.02 da 1.8.0.0, `<vFatura>` ocupa o lugar de `<vServMoeda>` (layout 1.01), com o mesmo valor, e `<tpMoeda>` traz o código do Banco Central (`220`) no lugar do ISO (`840`). A seção também ganhou número da fatura, DU-E/DUIMP e número do contrato, não preenchidos.
+  - A etapa Pessoas ganhou "Compras governamentais" e "Destinatário do serviço" (IBS/CBS), desabilitadas com IBS/CBS = Não; a etapa Serviço ganhou situação/classificação tributária e indicador da operação (IBS/CBS), também desabilitados.
 - **A ordem dos campos difere entre os ambientes.** Na produção, a pergunta "Preencher informações IBS/CBS?" vem antes da data de competência; na homologação, depois. `fill_people_step` detecta qual aparece primeiro. Não simplifique essa lógica.
 - **O download do DANFSe exige hCaptcha resolvido por uma pessoa.** O script espera até 5 min (`CAPTCHA_TIMEOUT_MS`). Os cliques no captcha nunca devem ser automatizados. O PDF precisa de `download.save_as()`, porque a pasta temporária do Playwright é apagada quando o navegador fecha.
 - **Os campos numéricos têm máscara de 2 casas.** Com mais casas os dígitos se deslocam (`0,879` vira `8,79`), por isso `parse_two_decimals` recusa esses valores.
@@ -150,7 +158,7 @@ O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos 
 - Com tomador no Brasil, o nome é somente leitura: o portal o preenche após a busca do CPF/CNPJ. Por isso `nome_tomador` só é lida com tomador no exterior (em planilha antiga, com Brasil, é ignorada).
 - **Tomador no exterior**: radio `Tomador.LocalDomicilio` (1 Brasil, 2 Exterior, 0 Não informado). O radio `Tomador.NIFInformado` e o motivo só são habilitados depois da resposta anterior. O endereço fica em `#Tomador_EnderecoExterior_*`, e o país é Chosen com o código ISO alfa-2 como `value`.
 - **Local da prestação no exterior**: `LocalPrestacao_CodigoPaisPrestacao` (Chosen, vem em Brasil). Outro país desativa o município, e o código complementar municipal não carrega (a nota sai com o sufixo `.000`).
-- **Comércio exterior** (`#pnlComercioExterior`): o portal exige a seção quando o tomador, o intermediário ou o local da prestação está no exterior. Ela **só aparece depois da resposta à pergunta de imunidade/exportação**, por isso `fill_foreign_trade` vem depois dela. O valor em moeda estrangeira é obrigatório (`*`), e a moeda é o código numérico de 3 dígitos.
+- **Comércio exterior** (`#pnlComercioExterior`): o portal exige a seção quando o tomador, o intermediário ou o local da prestação está no exterior. Ela **só aparece depois da resposta à pergunta de imunidade/exportação**, por isso `fill_foreign_trade` vem depois dela. O valor em moeda estrangeira é obrigatório (`*`). A moeda é preenchida por `fill_currency`, conforme o formato do campo (ver a versão 1.8.0.0 abaixo).
 - O código complementar municipal só carrega depois do código de tributação nacional.
 - **Informações para Obra** (`#pnlObraInformada`) só aparece com códigos de tributação de obra (item 07 e alguns de 14 e 99). Obra na planilha com um código que não libera a seção é erro antes de avançar (o Ambiente Nacional rejeitaria, E0372). Sem obra na planilha a seção não é tocada. O script marca "Endereço no Brasil", digita o CEP e sai do campo: o portal preenche município, bairro e logradouro. `obra_bairro`/`obra_logradouro` sobrescrevem o CEP ou completam um CEP genérico de cidade (sem eles, CEP genérico é erro).
 - **Retenção do ISSQN** (etapa Valores), nesta ordem:
@@ -160,7 +168,7 @@ O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos 
 
   Na revisão aparecem "Tipo de Retenção", "Alíquota aplicada" e "ISSQN (Retido)". No XML ficam `tpRetISSQN` e `pAliq`.
 - O radio "Informar alíquota do Simples Nacional" (`ValorTributos.TipoValorTributos` = 4) fica em `#pnlOpcaoParaEPP`, painel exibido só a optante do Simples (ME/EPP), com e sem retenção. O `#ValorTributos_AliquotaSN` vira o `pTotTribSN` do XML.
-- **Chave de acesso**: a tela de sucesso da emissão ("A NFS-e foi gerada com sucesso") mostra a chave de 50 dígitos antes do download do DANFSe. `read_access_key` procura `\d{50}` no texto da página, sem depender do id do elemento.
+- **Chave de acesso**: a tela de sucesso da emissão ("A NFS-e foi gerada com sucesso") mostra a chave de 50 caracteres antes do download do DANFSe, depois do rótulo "Chave de Acesso:" e nos links "Baixar XML"/"Baixar DANFSe" (`/Notas/Download/DANFSe/<chave>`). Na produção ela tem só dígitos; na versão 1.8.0.0 (homologação) termina com letras maiúsculas (ex.: `...0000CGBU7`). `read_access_key` aceita a chave com letras só depois do rótulo ou num desses links e, por último, 50 dígitos em qualquer lugar da página, sem depender do id do elemento. Sem a chave, salva a tela (PNG e HTML) em `DANFSE_DIR` como `tela-sucesso-sem-chave-<data>` para diagnóstico. O download continua igual na 1.8.0.0: o link abre a janela "Validação de usuário" com o hCaptcha e o botão "Confirmar".
 - O código NBS é buscado no portal sem os pontos (`1.2301.22.00` vira `123012200`). `parse_nbs_code` aceita as duas formas na planilha e devolve só os dígitos. Quando a célula está vazia, o campo não é preenchido. O NBS fica fora da identidade da nota no registro, como a descrição.
 
 ### Ainda não suportado (o script levanta `NotImplementedError` de propósito)

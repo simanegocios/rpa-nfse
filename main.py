@@ -8,7 +8,7 @@ Partes principais, na ordem do arquivo:
 - helpers por tipo de componente do portal: select_chosen*, search_select2,
   select_select2, select_city, check_radio;
 - etapas da DPS: fill_people_step, fill_service_step, fill_values_step e os
-  blocos fill_foreign_taker, fill_foreign_trade, fill_work_site,
+  blocos fill_foreign_taker, fill_foreign_trade (com fill_currency), fill_work_site,
   fill_iss_withholding; fill_invoice junta as três etapas até a revisão;
 - emissão: emit_step, read_access_key, download_danfse, emit_invoice;
 - main(): skip_registered, print_issuer_summary e o laço por emissor.
@@ -20,6 +20,7 @@ CLAUDE.md ("Particularidades do portal").
 
 import os
 import re
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable
@@ -31,6 +32,7 @@ from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
+from currencies import CURRENCIES
 from invoices import (LOCATION_ABROAD, LOCATION_BRAZIL, WITHHELD_BY_TAKER, Invoice, IssWithholding, load_invoices,
                       normalize_text)
 # O .env é lido em config.py; o ambiente (AMBIENTE) e o login, em portal.py
@@ -141,10 +143,23 @@ def fill_people_step(page: Page, invoice: Invoice):
     page.locator("#DataCompetencia").press("Tab")
     if page.locator('input[name="PreencherInfoIBSCBS"]:checked').count() == 0:
         answer_ibs_cbs(page, invoice)
+    # "Você irá emitir esta NFS-e como?": na produção (12/2026) "Prestador" vem marcado; na
+    # versão 1.8.0.0 do portal (homologação, 12/2026) vem sem resposta, e sem ela o tomador
+    # e o resto da etapa ficam desabilitados. Só marca se ninguém marcou
+    if page.locator('input[name="TipoEmitente"]:checked').count() == 0:
+        page.locator('input[name="TipoEmitente"]:enabled').first.wait_for(state="attached")
+        check_radio(page, "TipoEmitente", "1")
+    # O portal carrega os dados do emitente em segundo plano (RecuperarInfoEstabelecimento),
+    # depois da data ou da resposta acima. Avançar antes da resposta devolve a etapa com "Não
+    # foi possível recuperar informações do contribuinte". O wait_for_load_state("networkidle")
+    # não serve: a página já passou por esse estado ao carregar, e ele retorna na hora
+    page.wait_for_function("() => document.querySelector('#Prestador_Inscricao').value !== ''")
     select_chosen(page, "SimplesNacional_RegimeApuracaoTributosSN", invoice.simples_regime)
     if invoice.taker_location == LOCATION_BRAZIL:
-        # "Brasil" já vem marcado. O nome do tomador é somente leitura: o portal
-        # preenche a partir da busca do CPF/CNPJ
+        # "Brasil" costuma vir marcado (na 1.8.0.0, só depois do emitente); marca se não vier.
+        # O nome do tomador é somente leitura: o portal preenche a partir da busca do CPF/CNPJ
+        if not page.locator(f'input[name="Tomador.LocalDomicilio"][value="{LOCATION_BRAZIL}"]').is_checked():
+            check_radio(page, "Tomador.LocalDomicilio", LOCATION_BRAZIL)
         page.locator("#Tomador_Inscricao").fill(invoice.taker_document)
         page.locator("#btn_Tomador_Inscricao_pesquisar").click()
         page.wait_for_function("() => document.querySelector('#Tomador_Nome').value !== ''")
@@ -153,10 +168,6 @@ def fill_people_step(page: Page, invoice: Invoice):
     else:
         # Sem tomador o portal muda as etapas seguintes, e isso ainda não foi mapeado
         raise NotImplementedError("localizacao_tomador = Não informado ainda não é suportado")
-    # O portal carrega os dados do emitente em segundo plano (RecuperarInfoEstabelecimento).
-    # Avançar antes da resposta devolve a etapa com "Não foi possível recuperar informações
-    # do contribuinte"; no Brasil a busca do CPF/CNPJ dava esse tempo, no exterior não
-    page.wait_for_load_state("networkidle")
     page.get_by_role("button", name="Avançar").click()
 
 
@@ -219,12 +230,35 @@ def fill_foreign_trade(page: Page, invoice: Invoice):
                          f"Comércio Exterior\"; confira localizacao_tomador e pais_prestacao") from None
     select_chosen_option(page, "ComercioExterior_ModoPrestacao", trade.service_mode)
     select_chosen_option(page, "ComercioExterior_VinculoPrestacao", trade.party_link)
-    page.locator("#ComercioExterior_TipoMoeda").fill(trade.currency)
-    page.locator("#ComercioExterior_ValorServicoMoedaEstrangeira").fill(format_decimal(trade.foreign_amount))
+    fill_currency(page, trade.currency)
+    # Valor do serviço na moeda estrangeira. A 1.8.0.0 (homologação, 12/2026) trocou o campo
+    # "valor em moeda estrangeira" por "Valor Total da Fatura de Serviços"
+    amount = page.locator("#ComercioExterior_ValorServicoMoedaEstrangeira")
+    if not amount.count():
+        amount = page.locator("#ComercioExterior_ValorTotalFatura")
+    amount.fill(format_decimal(trade.foreign_amount))
     select_chosen_option(page, "ComercioExterior_MecanismoApoioPrestador", trade.provider_support)
     select_chosen_option(page, "ComercioExterior_MecanismoApoioTomador", trade.taker_support)
     select_chosen_option(page, "ComercioExterior_MovimentacaoTempBens", trade.temporary_goods)
     check_radio(page, "ComercioExterior.CompartilharComMDIC", "1" if trade.share_with_mdic else "0")
+
+
+def fill_currency(page: Page, currency: str):
+    # Moeda: campo de texto com o número ISO 4217 (produção, 12/2026) ou, na 1.8.0.0
+    # (homologação), lista Chosen cujo value é o código do Banco Central (dólar = 220; 840 é
+    # a rupia de Maurício). Na lista a opção é escolhida pela sigla do começo do texto
+    # ("USD - DOLAR DOS EUA"), nunca pelo número da planilha
+    field = page.locator("#ComercioExterior_TipoMoeda")
+    if field.evaluate("element => element.tagName") != "SELECT":
+        field.fill(CURRENCIES[currency][0])
+        return
+    options = page.locator("#ComercioExterior_TipoMoeda option")
+    texts = options.all_inner_texts()
+    for index, text in enumerate(texts):
+        if text.startswith(f"{currency} - "):
+            select_chosen(page, "ComercioExterior_TipoMoeda", options.nth(index).get_attribute("value"))
+            return
+    raise ValueError(f"A moeda {currency} não existe na lista do portal; opções: {', '.join(texts[1:]) or 'nenhuma'}")
 
 
 def fill_work_site(page: Page, invoice: Invoice):
@@ -339,21 +373,61 @@ def emit_step(page: Page):
     page.get_by_text("A NFS-e foi gerada com sucesso").wait_for(timeout=60_000)
 
 
-# Chave de acesso da NFS-e Nacional: 50 dígitos. As bordas evitam pegar um pedaço de
-# um número maior
-ACCESS_KEY_PATTERN = re.compile(r"(?<!\d)\d{50}(?!\d)")
+# Chave de acesso da NFS-e Nacional: 50 caracteres. Na produção (versão anterior) são só
+# dígitos; na versão 1.8.0.0 (homologação, 12/2026) o fim tem letras maiúsculas
+# (ex.: ...0000CGBU7). As bordas evitam pegar um pedaço de um texto maior
+ACCESS_KEY = r"(?<![0-9A-Za-z])([0-9A-Z]{50})(?![0-9A-Za-z])"
+# Onde a chave aparece na tela de sucesso: depois do rótulo "Chave de Acesso:" e nos
+# links "Baixar XML"/"Baixar DANFSe"/"Visualizar NFS-e" (.../Notas/Download/NFSe/<chave>).
+# A chave com letras só é aceita num desses contextos, para não confundir com outro
+# código de 50 caracteres. Por último, 50 dígitos em qualquer lugar da página: é a busca
+# que funcionava na produção, mantida caso o rótulo ou os links sejam outros lá
+ACCESS_KEY_PATTERNS = [
+    re.compile(r"Chave de Acesso:\s*" + ACCESS_KEY),
+    re.compile(r"/Notas/(?:Download/NFSe|Download/DANFSe|Visualizar/Index)/" + ACCESS_KEY),
+    re.compile(r"(?<!\d)(\d{50})(?!\d)"),
+]
+
+
+def page_text_with_links(page: Page) -> str:
+    # Texto visível e endereços dos links da página
+    return page.evaluate("""() => [
+        document.body.innerText,
+        ...[...document.querySelectorAll('a[href]')].map(link => link.href),
+    ].join('\\n')""")
+
+
+def save_page_snapshot(page: Page, name: str) -> Path | None:
+    # Guarda a tela (PNG) e o HTML em DANFSE_DIR para investigar uma tela que o script
+    # não reconheceu. Nunca levanta exceção: é só diagnóstico
+    try:
+        DANFSE_DIR.mkdir(parents=True, exist_ok=True)
+        base = DANFSE_DIR / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
+        page.screenshot(path=base.with_suffix(".png"), full_page=True)
+        base.with_suffix(".html").write_text(page.content(), encoding="utf-8")
+        return base
+    except Exception as error:
+        print(f"AVISO: não foi possível salvar a tela para diagnóstico: {error}")
+        return None
 
 
 def read_access_key(page: Page) -> str:
-    # Tela de sucesso da emissão: a chave aparece antes do download do DANFSe. Procura no
-    # texto da página para não depender do id do elemento. Nunca levanta exceção: a nota
-    # já saiu e precisa ser registrada mesmo sem a chave
+    # Tela de sucesso da emissão: a chave aparece junto com a mensagem de sucesso, antes
+    # do download do DANFSe. Procura no texto e nos links da página para não depender do
+    # id do elemento. Nunca levanta exceção: a nota já saiu e precisa ser registrada
+    # mesmo sem a chave; nesse caso salva a tela para diagnóstico
     try:
-        match = ACCESS_KEY_PATTERN.search(page.locator("body").inner_text(timeout=10_000))
+        text = page_text_with_links(page)
+        for pattern in ACCESS_KEY_PATTERNS:
+            match = pattern.search(text)
+            if match:
+                return match.group(1)
     except Exception as error:
         print(f"AVISO: não foi possível ler a tela de sucesso: {error}")
-        return ""
-    return match.group() if match else ""
+    snapshot = save_page_snapshot(page, "tela-sucesso-sem-chave")
+    if snapshot:
+        print(f"A tela de sucesso foi salva em {snapshot}.png e .html para diagnóstico")
+    return ""
 
 
 def download_danfse(page: Page, dest_dir: Path) -> Path:
