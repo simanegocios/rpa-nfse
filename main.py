@@ -7,7 +7,7 @@ from typing import Callable
 from playwright.sync_api import Locator, Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from certificates import prepare_certificates
+from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
@@ -362,17 +362,9 @@ def download_danfse(page: Page, dest_dir: Path) -> Path:
         return path
 
 
-def main():
-    print(f"Ambiente: {ENVIRONMENT} | Emissão: {'LIGADA' if EMIT_NFSE else 'desligada'}")
-    invoices = load_invoices(os.environ["INVOICES_PATH"], COMPANIES_PATH)
-    print(f"{len(invoices)} nota(s) carregada(s) de {os.environ['INVOICES_PATH']}")
-    if COMPANIES_PATH:
-        completed = sum(invoice.from_companies for invoice in invoices)
-        print(f"{completed} nota(s) completada(s) com dados de {COMPANIES_PATH}")
-
+def skip_registered(emission_log: EmissionLog, invoices: list[Invoice]) -> list[Invoice]:
     # Pula as notas que já constam no registro deste ambiente (execução anterior
-    # interrompida ou planilha rodada de novo)
-    emission_log = EmissionLog(EMISSION_LOG_PATH)
+    # interrompida ou planilha rodada de novo) e devolve as que faltam emitir
     pending, emitted, suspects = emission_log.split_pending(invoices)
     for invoice, entry in emitted:
         work_site = f" | obra {invoice.work_site.key()}" if invoice.work_site else ""
@@ -394,20 +386,11 @@ def main():
             f"{len(suspects)} nota(s) parecem já ter sido emitidas com outro código complementar municipal. "
             f"Confira no portal: se a nota já saiu, corrija o código na planilha; se é outra nota, "
             f"apague ou ajuste a linha correspondente em {EMISSION_LOG_PATH}")
-    if not pending:
-        print("Nada a emitir.")
-        return
-    if EMIT_NFSE:
-        emission_log.ensure_writable()
+    return pending
 
-    # Agrupa as notas por emissor, na ordem em que cada CNPJ aparece na planilha
-    invoices_by_issuer: dict[str, list[Invoice]] = {}
-    for invoice in pending:
-        invoices_by_issuer.setdefault(invoice.issuer_cnpj, []).append(invoice)
 
-    # Confere todos os certificados antes de abrir o navegador: um CNPJ errado
-    # ou certificado vencido para a execução antes de qualquer emissão
-    certificates = prepare_certificates(CERTS_MAP_PATH, list(invoices_by_issuer))
+def print_issuer_summary(certificates: dict[str, Certificate], invoices_by_issuer: dict[str, list[Invoice]]):
+    # Resumo por emissor, antes de abrir o navegador, para a pessoa conferir o que vai sair
     for cnpj, issuer_invoices in invoices_by_issuer.items():
         certificate = certificates[cnpj]
         # A alíquota efetiva do Simples muda todo mês: mostrá-la ajuda a notar um valor
@@ -425,6 +408,63 @@ def main():
             for invoice in issuer_invoices:
                 print(f"  {invoice.taker_label} | R$ {format_decimal(invoice.amount)} | "
                       f"serviço {invoice.service_name or '(nenhum)'} | código {invoice.service_code}")
+
+
+def emit_invoice(page: Page, invoice: Invoice, emission_log: EmissionLog):
+    # Emite a nota que está na tela de revisão. A ordem é o que impede nota duplicada ou
+    # sem registro: emitir -> registrar (com a chave) -> só então baixar o DANFSe, que
+    # depende de uma pessoa resolver o captcha e pode falhar sem afetar o registro
+    try:
+        emit_step(page)
+    except BaseException:
+        # O clique em emitir pode ter funcionado mesmo sem a mensagem de
+        # sucesso: registra como "a confirmar" para não emitir de novo
+        emission_log.record(invoice, STATUS_UNCONFIRMED)
+        print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_label}. Ela foi registrada "
+              f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
+        raise
+    access_key = read_access_key(page)
+    emission_log.record(invoice, STATUS_EMITTED, access_key)
+    if not access_key:
+        # A nota saiu e está no registro, então não será emitida de novo. Para
+        # aqui para alguém olhar a tela antes das próximas notas
+        raise SystemExit(
+            f"A nota para {invoice.taker_label} foi emitida e registrada em {EMISSION_LOG_PATH}, mas a "
+            f"chave de acesso não foi encontrada na tela de sucesso. Copie a chave do portal para a "
+            f"coluna chave_acesso, baixe o DANFSe pelo portal e rode de novo para as próximas notas")
+    print("Chave de acesso:", access_key)
+    try:
+        print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
+    except BaseException:
+        print(f"A nota para {invoice.taker_label} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
+        raise
+
+
+def main():
+    print(f"Ambiente: {ENVIRONMENT} | Emissão: {'LIGADA' if EMIT_NFSE else 'desligada'}")
+    invoices = load_invoices(os.environ["INVOICES_PATH"], COMPANIES_PATH)
+    print(f"{len(invoices)} nota(s) carregada(s) de {os.environ['INVOICES_PATH']}")
+    if COMPANIES_PATH:
+        completed = sum(invoice.from_companies for invoice in invoices)
+        print(f"{completed} nota(s) completada(s) com dados de {COMPANIES_PATH}")
+
+    emission_log = EmissionLog(EMISSION_LOG_PATH)
+    pending = skip_registered(emission_log, invoices)
+    if not pending:
+        print("Nada a emitir.")
+        return
+    if EMIT_NFSE:
+        emission_log.ensure_writable()
+
+    # Agrupa as notas por emissor, na ordem em que cada CNPJ aparece na planilha
+    invoices_by_issuer: dict[str, list[Invoice]] = {}
+    for invoice in pending:
+        invoices_by_issuer.setdefault(invoice.issuer_cnpj, []).append(invoice)
+
+    # Confere todos os certificados antes de abrir o navegador: um CNPJ errado
+    # ou certificado vencido para a execução antes de qualquer emissão
+    certificates = prepare_certificates(CERTS_MAP_PATH, list(invoices_by_issuer))
+    print_issuer_summary(certificates, invoices_by_issuer)
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=False)
@@ -445,30 +485,7 @@ def main():
                     print(f"EMIT_NFSE desligado: conferindo a revisão sem emitir ({invoice.taker_label})")
                     input("Confira a revisão no navegador e tecle Enter para seguir para a próxima nota...")
                     continue
-                try:
-                    emit_step(page)
-                except BaseException:
-                    # O clique em emitir pode ter funcionado mesmo sem a mensagem de
-                    # sucesso: registra como "a confirmar" para não emitir de novo
-                    emission_log.record(invoice, STATUS_UNCONFIRMED)
-                    print(f"Não foi possível confirmar a emissão da nota para {invoice.taker_label}. Ela foi registrada "
-                          f"como 'a confirmar' em {EMISSION_LOG_PATH}: confira no portal e, se não foi emitida, apague a linha")
-                    raise
-                access_key = read_access_key(page)
-                emission_log.record(invoice, STATUS_EMITTED, access_key)
-                if not access_key:
-                    # A nota saiu e está no registro, então não será emitida de novo. Para
-                    # aqui para alguém olhar a tela antes das próximas notas
-                    raise SystemExit(
-                        f"A nota para {invoice.taker_label} foi emitida e registrada em {EMISSION_LOG_PATH}, mas a "
-                        f"chave de acesso não foi encontrada na tela de sucesso. Copie a chave do portal para a "
-                        f"coluna chave_acesso, baixe o DANFSe pelo portal e rode de novo para as próximas notas")
-                print("Chave de acesso:", access_key)
-                try:
-                    print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
-                except BaseException:
-                    print(f"A nota para {invoice.taker_label} foi emitida e registrada, mas o DANFSe não foi baixado: baixe-o pelo portal")
-                    raise
+                emit_invoice(page, invoice, emission_log)
 
             context.close()
 
