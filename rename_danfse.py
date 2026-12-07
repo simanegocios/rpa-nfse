@@ -1,5 +1,5 @@
 from danfse import rename_danfse
-from main import DANFSE_DIR
+from config import DANFSE_DIR
 
 
 def main():

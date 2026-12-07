@@ -14,14 +14,14 @@ from openpyxl.utils import get_column_letter
 from playwright.sync_api import sync_playwright
 
 from certificates import load_certificate_map, prepare_certificates
-from main import CERTS_MAP_PATH, ENV_SUFFIX, ENVIRONMENT, login, open_context
+from config import CERTS_MAP_PATH, DANFSE_DIR
+from portal import ENV_SUFFIX, ENVIRONMENT, login, open_context
 
 # A home fica na mesma base do portal, sem o "/Login" do final
 HOME_URL = os.environ[f"PORTAL_{ENV_SUFFIX}"].removesuffix("/Login")
 # Texto que o painel mostra quando o emissor não tem notas no período
 NO_NOTES_TEXT = "Até o momento nenhuma NFS-e"
-REPORT_PATH = os.path.join(os.environ.get("DANFSE_DIR", "./notas-emitidas"),
-                           "verificacao-nfse-ultimos-30-dias.xlsx")
+REPORT_PATH = DANFSE_DIR / "verificacao-nfse-ultimos-30-dias.xlsx"
 # Situações possíveis de cada emissor
 EMITTED, NOT_EMITTED, ERROR = "emitiu", "não emitiu", "erro"
 

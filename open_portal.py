@@ -11,7 +11,8 @@ script nunca interage com ele.
 
 import sys
 
-from main import DANFSE_DIR, ENVIRONMENT
+from config import DANFSE_DIR
+from portal import ENVIRONMENT
 from portal_session import logged_in_session, save_downloads, wait_until_closed
 
 

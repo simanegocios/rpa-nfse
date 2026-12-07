@@ -4,64 +4,24 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Callable
 
-from dotenv import load_dotenv
-from playwright.sync_api import Browser, Locator, Page, sync_playwright
+from playwright.sync_api import Locator, Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from certificates import Certificate, prepare_certificates
+from certificates import prepare_certificates
 from danfse import rename_danfse
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
 from invoices import (LOCATION_ABROAD, LOCATION_BRAZIL, WITHHELD_BY_TAKER, Invoice, IssWithholding, load_invoices,
                       normalize_text)
+# O .env é lido em config.py; o ambiente (AMBIENTE) e o login, em portal.py
+from config import CERTS_MAP_PATH, COMPANIES_PATH, DANFSE_DIR, EMIT_NFSE
+from portal import ENV_SUFFIX, ENVIRONMENT, login, open_context
 
-# Carrega as variáveis de ambiente do arquivo .env (certificado, senha, etc.)
-load_dotenv()
-
-# Ambiente do portal: AMBIENTE=homologacao ou producao no .env; escolhe o
-# sufixo das variáveis (ex.: CERT_ORIGIN_HOMOLOGACAO ou CERT_ORIGIN_PRODUCAO)
-ENVIRONMENTS = {"homologacao": "HOMOLOGACAO", "producao": "PRODUCAO"}
-ENVIRONMENT = os.environ.get("AMBIENTE", "").strip().lower()
-if ENVIRONMENT not in ENVIRONMENTS:
-    raise ValueError(f"AMBIENTE inválido no .env: {ENVIRONMENT!r} (use homologacao ou producao)")
-ENV_SUFFIX = ENVIRONMENTS[ENVIRONMENT]
-
-# Origem que exige o certificado: apenas esquema + host, SEM caminho
-CERT_ORIGIN = os.environ[f"CERT_ORIGIN_{ENV_SUFFIX}"]
-CERT_LOGIN_URL = f"{CERT_ORIGIN}/EmissorNacional/Certificado"
 DPS_PEOPLE_URL = os.environ[f"DPS_PEOPLE_URL_{ENV_SUFFIX}"]
-# Emissão é definitiva: só clica em emitir com EMIT_NFSE=true no .env
-EMIT_NFSE = os.environ.get("EMIT_NFSE", "false").strip().lower() == "true"
-DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
 # Registro das notas emitidas, um por ambiente, ao lado dos DANFSe
 EMISSION_LOG_PATH = DANFSE_DIR / f"registro-de-nfse-emitidas-{ENVIRONMENT}.xlsx"
-# Mapa CNPJ do emissor -> .pfx e senha (fora do Git, em certificados/)
-CERTS_MAP_PATH = Path(os.environ.get("CERTS_MAP_PATH", "./certificados/certificados.json"))
-# Planilha opcional com os dados fixos de cada emissor; vazio = só a planilha de notas
-COMPANIES_PATH = os.environ.get("COMPANIES_PATH", "").strip() or None
 # Tempo máximo para a pessoa resolver o hCaptcha do download do DANFSe
 CAPTCHA_TIMEOUT_MS = 5 * 60 * 1000
-
-
-def open_context(browser: Browser, certificate: Certificate):
-    # Cria um contexto isolado com o certificado A1; o Playwright o apresenta
-    # no handshake TLS, então o seletor de certificados do Chrome não aparece.
-    # Só cabe um certificado por origem, por isso há um contexto por emissor
-    return browser.new_context(
-        client_certificates=[{
-            "origin": CERT_ORIGIN,
-            "pfx": certificate.pfx,
-            "passphrase": certificate.passphrase,
-        }],
-        # ignore_https_errors=True,  # apenas se houver erro de cadeia ICP-Brasil
-    )
-
-
-def login(page: Page):
-    # Vai direto para a rota de login por certificado (alternativa: abrir Login e clicar no botão)
-    page.goto(CERT_LOGIN_URL)
-    page.wait_for_load_state("networkidle")
-    print(page.url, page.title())
 
 
 def select_chosen(page: Page, select_id: str, value: str):
