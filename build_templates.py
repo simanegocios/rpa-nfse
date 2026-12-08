@@ -54,11 +54,12 @@ COMPANY_TEMPLATE_COLUMNS = (
     "cnpj_emissor", "razao_social", "contato", "regime_tributario", "regime_simples", "info_ibs_cbs",
     "aliquota_simples", "aliquota_iss_retido",
 )
-# A aba Serviços fica com o que é de cada serviço. O valor em moeda estrangeira fica na
-# nota, e o tomador (opcional, no fim) só se preenche quando o serviço é sempre prestado
-# ao mesmo cliente
+# A aba Serviços fica com o que é de cada serviço. A razão social repete a da aba
+# Empresas só para a pessoa reconhecer o emissor (o script não a lê). O valor em moeda
+# estrangeira fica na nota, e o tomador (opcional, no fim) só se preenche quando o serviço
+# é sempre prestado ao mesmo cliente
 SERVICE_TEMPLATE_COLUMNS = with_iss_columns((
-    "cnpj_emissor", SERVICE_KEY_COLUMN, "codigo_tributacao_nacional", "codigo_complementar_municipal", "codigo_nbs",
+    "cnpj_emissor", "razao_social", SERVICE_KEY_COLUMN, "codigo_tributacao_nacional", "codigo_complementar_municipal", "codigo_nbs",
     "descricao_do_servico", "municipio_prestacao", "iss_retido", SERVICE_COUNTRY_COLUMN,
     *(column for column in FOREIGN_TRADE_COLUMNS if column != "valor_moeda_estrangeira"), *WORK_SITE_COLUMNS,
     *TAKER_COLUMNS,
@@ -185,7 +186,8 @@ COMPANY_EXAMPLE_ROW = {
 # ficam na empresa. O tomador fica vazio
 SERVICE_EXAMPLE_ROWS = [
     {**{column: row.get(column) for column in SERVICE_TEMPLATE_COLUMNS
-        if column not in (*TAKER_COLUMNS, "aliquota_iss_retido")}, SERVICE_KEY_COLUMN: name}
+        if column not in (*TAKER_COLUMNS, "aliquota_iss_retido")},
+     SERVICE_KEY_COLUMN: name, "razao_social": COMPANY_EXAMPLE_ROW["razao_social"]}
     for name, row in (("Consultoria", EXAMPLE_ROW), ("Serviço no exterior", FOREIGN_EXAMPLE_ROW),
                       ("Consultoria com ISS retido", ISS_WITHHELD_EXAMPLE_ROW))
 ]
