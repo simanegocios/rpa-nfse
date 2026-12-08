@@ -22,6 +22,9 @@ load_dotenv()
 
 # Emissão é definitiva: só clica em emitir com EMIT_NFSE=true no .env
 EMIT_NFSE = os.environ.get("EMIT_NFSE", "false").strip().lower() == "true"
+# DANFSe pelo portal, com hCaptcha resolvido por uma pessoa; o padrão é gerar o PDF
+# localmente a partir do XML da API (danfse_pdf.py), sem captcha
+DANFSE_PORTAL = os.environ.get("DANFSE_PORTAL", "false").strip().lower() == "true"
 DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
 # Mapa CNPJ do emissor -> .pfx e senha (fora do Git, em certificados/)
 CERTS_MAP_PATH = Path(os.environ.get("CERTS_MAP_PATH", "./certificados/certificados.json"))

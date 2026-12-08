@@ -30,14 +30,15 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
-from nfse_api import NfseApiError, fetch_nfse_xml, save_nfse_xml, ssl_context
+from danfse_pdf import save_danfse
+from nfse_api import NfseApiError, fetch_nfse_xml, save_nfse_xml, ssl_context, xml_filename
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
 from currencies import CURRENCIES
 from invoices import (LOCATION_ABROAD, LOCATION_BRAZIL, WITHHELD_BY_TAKER, Invoice, IssWithholding, load_invoices,
                       normalize_text)
 # O .env é lido em config.py; o ambiente (AMBIENTE) e o login, em portal.py
-from config import CERTS_MAP_PATH, COMPANIES_PATH, DANFSE_DIR, EMIT_NFSE
+from config import CERTS_MAP_PATH, COMPANIES_PATH, DANFSE_DIR, DANFSE_PORTAL, EMIT_NFSE
 from portal import ENV_SUFFIX, ENVIRONMENT, login, open_context
 
 DPS_PEOPLE_URL = os.environ[f"DPS_PEOPLE_URL_{ENV_SUFFIX}"]
@@ -505,16 +506,34 @@ def print_issuer_summary(certificates: dict[str, Certificate], invoices_by_issue
                       f"serviço {invoice.service_name or '(nenhum)'} | código {invoice.service_code}")
 
 
-def download_xml(api_context, certificate: Certificate, access_key: str):
+def download_xml(api_context, certificate: Certificate, access_key: str) -> bytes | None:
     # XML pela API, sem captcha. Nunca interrompe: a nota já está no registro, e o
     # download_xml.py baixa depois o que faltou
     if api_context is None:
-        print("AVISO: XML não baixado (sem conexão com a API); rode o download_xml.py depois")
+        print("AVISO: XML não baixado (sem conexão com a API); rode o download_xml.py --pdf depois")
+        return None
+    try:
+        xml = fetch_nfse_xml(api_context, certificate, access_key)
+        print("XML salvo em", save_nfse_xml(xml))
+        return xml
+    except (NfseApiError, OSError) as error:
+        print(f"AVISO: XML não baixado ({error}); rode o download_xml.py --pdf depois")
+        return None
+
+
+def generate_danfse(xml: bytes | None):
+    # DANFSe gerado do XML (NT 008), sem captcha. Como o XML, nunca interrompe: o
+    # download_xml.py --pdf gera depois o que faltou
+    if xml is None:
         return
     try:
-        print("XML salvo em", save_nfse_xml(fetch_nfse_xml(api_context, certificate, access_key)))
-    except (NfseApiError, OSError) as error:
-        print(f"AVISO: XML não baixado ({error}); rode o download_xml.py depois")
+        path = save_danfse(xml, DANFSE_DIR, xml_filename(xml))
+        if path:
+            print("DANFSe gerado em", path)
+        else:
+            print("DANFSe com o mesmo nome já existia em", DANFSE_DIR, "e foi mantido")
+    except Exception as error:
+        print(f"AVISO: DANFSe não gerado ({error}); rode o download_xml.py --pdf depois")
 
 
 def open_api(certificate: Certificate):
@@ -529,8 +548,9 @@ def open_api(certificate: Certificate):
 
 def emit_invoice(page: Page, invoice: Invoice, emission_log: EmissionLog, certificate: Certificate, api_context):
     # Emite a nota que está na tela de revisão. A ordem é o que impede nota duplicada ou
-    # sem registro: emitir -> registrar (com a chave) -> XML pela API -> só então baixar o
-    # DANFSe, que depende de uma pessoa resolver o captcha e pode falhar sem afetar o registro
+    # sem registro: emitir -> registrar (com a chave) -> XML pela API -> DANFSe gerado do
+    # XML. Com DANFSE_PORTAL=true o DANFSe vem do portal, com o captcha resolvido por uma
+    # pessoa; ele pode falhar sem afetar o registro
     try:
         emit_step(page)
     except BaseException:
@@ -550,7 +570,10 @@ def emit_invoice(page: Page, invoice: Invoice, emission_log: EmissionLog, certif
             f"chave de acesso não foi encontrada na tela de sucesso. Copie a chave do portal para a "
             f"coluna chave_acesso, baixe o DANFSe pelo portal e rode de novo para as próximas notas")
     print("Chave de acesso:", access_key)
-    download_xml(api_context, certificate, access_key)
+    xml = download_xml(api_context, certificate, access_key)
+    if not DANFSE_PORTAL:
+        generate_danfse(xml)
+        return
     try:
         print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
     except BaseException:
