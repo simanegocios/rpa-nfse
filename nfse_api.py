@@ -2,7 +2,8 @@
 
 GET {NFSE_API_URL_*}/nfse/{chave} devolve a NFS-e em GZip+Base64, sem captcha.
 ssl_context monta a conexão com o certificado do certificates.py,
-fetch_nfse_xml baixa e decodifica, save_nfse_xml grava em DANFSE_DIR/xml/<ambiente>/
+fetch_nfse_xml baixa e decodifica, fetch_watermark consulta os eventos de
+cancelamento e substituição (marca d'água do DANFSe), save_nfse_xml grava em DANFSE_DIR/xml/<ambiente>/
 com o nome "NFSe <número> - <prestador> x <tomador>.xml", sem nunca sobrescrever.
 Só leitura: nada aqui emite nem altera nota. Sem Playwright.
 
@@ -105,24 +106,52 @@ def error_message(status: int, raw: bytes) -> str:
     return f"HTTP {status}"
 
 
-def fetch_nfse_xml(context: ssl.SSLContext, certificate: Certificate, access_key: str) -> bytes:
+def check_key(certificate: Certificate, access_key: str):
     # Confere a chave antes de qualquer pedido: só consulta notas do próprio emissor
     if not ACCESS_KEY_RE.fullmatch(access_key):
         raise NfseApiError(f"chave de acesso fora do formato (50 letras maiúsculas ou dígitos): {access_key!r}")
     if issuer_cnpj(access_key) != certificate.cnpj:
         raise NfseApiError(f"a chave {access_key} é do CNPJ {issuer_cnpj(access_key)}, não de {certificate.cnpj}: nada consultado")
+
+
+def get(context: ssl.SSLContext, path: str) -> tuple[int, bytes]:
+    # GET relativo à URL base da API; devolve o status e o corpo
     url = urlsplit(API_URL)
     connection = http.client.HTTPSConnection(url.hostname, url.port, context=context, timeout=TIMEOUT_SECONDS)
     try:
-        connection.request("GET", f"{url.path}/nfse/{access_key}", headers={"Accept": "application/json"})
+        connection.request("GET", f"{url.path}/{path}", headers={"Accept": "application/json"})
         response = connection.getresponse()
-        raw = response.read()
+        return response.status, response.read()
     except (OSError, http.client.HTTPException) as error:
         raise NfseApiError(f"erro de conexão com a API: {type(error).__name__}: {error}") from None
     finally:
         connection.close()
-    if response.status != 200:
-        raise NfseApiError(error_message(response.status, raw))
+
+
+# Eventos que mudam a situação da nota no DANFSe (NT 008, item 2.5): o cancelamento e o
+# cancelamento por substituição, que o sistema registra sozinho na nota substituída.
+# O XML da NFS-e não muda com eles; só a consulta de eventos mostra
+STATUS_EVENTS = (("101101", "CANCELADA"), ("105102", "SUBSTITUÍDA"))
+
+
+def fetch_watermark(context: ssl.SSLContext, certificate: Certificate, access_key: str) -> str | None:
+    # "CANCELADA", "SUBSTITUÍDA" ou None. GET /nfse/{chave}/eventos/{tipo}/1: 200 quando
+    # a nota tem o evento, 404 quando não tem (verificado na produção em 12/2026)
+    check_key(certificate, access_key)
+    for event_type, watermark in STATUS_EVENTS:
+        status, raw = get(context, f"nfse/{access_key}/eventos/{event_type}/1")
+        if status == 200:
+            return watermark
+        if status != 404:
+            raise NfseApiError(f"consulta do evento {event_type}: {error_message(status, raw)}")
+    return None
+
+
+def fetch_nfse_xml(context: ssl.SSLContext, certificate: Certificate, access_key: str) -> bytes:
+    check_key(certificate, access_key)
+    status, raw = get(context, f"nfse/{access_key}")
+    if status != 200:
+        raise NfseApiError(error_message(status, raw))
     try:
         encoded = lower_keys(json.loads(raw)).get("nfsexmlgzipb64")
         xml = gzip.decompress(base64.b64decode(encoded, validate=True))
