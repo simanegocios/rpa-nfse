@@ -6,9 +6,12 @@ não estão em DANFSE_DIR/xml/<ambiente>/ (pode rodar quantas vezes quiser).
 Notas "a confirmar" ou sem chave são listadas para conferência no portal.
 Com --pdf, gera também o DANFSe (danfse_pdf.py) de cada XML salvo que ainda não
 tem PDF com o mesmo nome em DANFSE_DIR, sem captcha.
+Com --chave, ignora o registro e baixa só as chaves informadas (de qualquer emissor
+do mapa de certificados); com --pdf, gera o DANFSe só dessas notas.
 Sai com código 1 se algum download ou PDF falhar.
 
 Uso: download_xml.py [--cnpj CNPJ] [--limit N] [--pdf]
+     download_xml.py --chave CHAVE [CHAVE ...] [--pdf]
 """
 
 import argparse
@@ -19,14 +22,18 @@ from config import CERTS_MAP_PATH, DANFSE_DIR
 from danfse_pdf import save_danfse
 from emission_log import EmissionLog
 from invoices import parse_cnpj
-from nfse_api import (ENVIRONMENT, XML_DIR, NfseApiError, fetch_nfse_xml, issuer_cnpj, read_access_key,
-                      save_nfse_xml, saved_access_keys, ssl_context)
+from nfse_api import (ACCESS_KEY_RE, ENVIRONMENT, XML_DIR, NfseApiError, fetch_nfse_xml, issuer_cnpj,
+                      read_access_key, save_nfse_xml, saved_access_keys, ssl_context)
 
 
-def download(log_path, only_cnpj: str | None, limit: int | None) -> int:
-    # Baixa os XMLs que faltam; devolve o número de falhas
+def registry_keys(log_path, only_cnpj: str | None, limit: int | None) -> list[str] | None:
+    # Chaves do registro que ainda não têm XML salvo; None se o registro não existe
+    if not log_path.is_file():
+        print(f"Registro não encontrado: {log_path}")
+        return None
+    print(f"Registro: {log_path}")
     saved = saved_access_keys()
-    keys_by_issuer: dict[str, list[str]] = {}
+    keys: list[str] = []
     without_key = []
     for row in EmissionLog(log_path).rows():
         if only_cnpj and row["issuer_cnpj"] != only_cnpj:
@@ -34,18 +41,22 @@ def download(log_path, only_cnpj: str | None, limit: int | None) -> int:
         key = str(row.get("access_key") or "").strip()
         if not key:
             without_key.append(row)
-        elif key not in saved:
-            # O certificado vem do CNPJ da chave, que é o que a API confere
-            keys_by_issuer.setdefault(issuer_cnpj(key), []).append(key)
+        elif key not in saved and key not in keys:
+            keys.append(key)
 
     for row in without_key:
         print(f"SEM CHAVE ({row.get('status') or 'sem situação'}): {row['issuer_cnpj']} | competência "
               f"{row['competence_date']} | tomador {row['taker_document'] or row['foreign_taker']}: confira no portal")
-
-    pending = [(cnpj, key) for cnpj, keys in keys_by_issuer.items() for key in keys]
     if limit is not None:
-        pending = pending[:limit]
-    print(f"{len(saved)} XML(s) já salvo(s); {len(pending)} a baixar")
+        keys = keys[:limit]
+    print(f"{len(saved)} XML(s) já salvo(s); {len(keys)} a baixar")
+    return keys
+
+
+def download(keys: list[str]) -> int:
+    # Baixa os XMLs das chaves, um certificado por emissor; devolve o número de falhas.
+    # O certificado vem do CNPJ da chave, que é o que a API confere
+    pending = [(issuer_cnpj(key), key) for key in keys]
     if not pending:
         return 0
 
@@ -72,15 +83,21 @@ def download(log_path, only_cnpj: str | None, limit: int | None) -> int:
     return failures
 
 
-def generate_pdfs(only_cnpj: str | None) -> int:
-    # DANFSe de cada XML salvo sem PDF de mesmo nome; devolve o número de falhas
+def generate_pdfs(only_cnpj: str | None, only_keys: set[str] | None = None) -> int:
+    # DANFSe de cada XML salvo sem PDF de mesmo nome; devolve o número de falhas.
+    # only_keys (--chave) limita às notas pedidas
     generated = failures = 0
     for xml_path in sorted(XML_DIR.glob("*.xml")):
         try:
             xml = xml_path.read_bytes()
-            if only_cnpj and issuer_cnpj(read_access_key(xml)) != only_cnpj:
+            key = read_access_key(xml)
+            if only_cnpj and issuer_cnpj(key) != only_cnpj:
+                continue
+            if only_keys is not None and key not in only_keys:
                 continue
             path = save_danfse(xml, DANFSE_DIR, xml_path.stem)
+            if path is None and only_keys is not None:
+                print(f"DANFSe já existe, mantido: {xml_path.stem}.pdf")
         except Exception as error:
             failures += 1
             print(f"FALHOU o DANFSe de {xml_path.name}: {error}")
@@ -97,16 +114,29 @@ def main() -> int:
     parser.add_argument("--cnpj", help="só as notas deste emissor")
     parser.add_argument("--limit", type=int, help="baixa no máximo N notas")
     parser.add_argument("--pdf", action="store_true", help="gera também o DANFSe dos XMLs sem PDF")
+    parser.add_argument("--chave", nargs="+", metavar="CHAVE",
+                        help="baixa só estas chaves de acesso, sem ler o registro")
     args = parser.parse_args()
+    if args.chave and (args.cnpj or args.limit is not None):
+        parser.error("--chave não combina com --cnpj nem com --limit")
     only_cnpj = parse_cnpj(args.cnpj) if args.cnpj else None
+    print(f"Ambiente: {ENVIRONMENT} | Destino: {XML_DIR}")
 
-    log_path = DANFSE_DIR / f"registro-de-nfse-emitidas-{ENVIRONMENT}.xlsx"
-    if not log_path.is_file():
-        print(f"Registro não encontrado: {log_path}")
+    if args.chave:
+        keys = list(dict.fromkeys(key.strip().upper() for key in args.chave))
+        invalid = [key for key in keys if not ACCESS_KEY_RE.fullmatch(key)]
+        if invalid:
+            parser.error(f"chave de acesso fora do formato (50 letras maiúsculas ou dígitos): {', '.join(invalid)}")
+        # Baixa de novo mesmo se já estiver salvo: save_nfse_xml não duplica nem sobrescreve
+        failures = download(keys)
+        if args.pdf:
+            failures += generate_pdfs(None, set(keys))
+        return 1 if failures else 0
+
+    keys = registry_keys(DANFSE_DIR / f"registro-de-nfse-emitidas-{ENVIRONMENT}.xlsx", only_cnpj, args.limit)
+    if keys is None:
         return 1
-    print(f"Ambiente: {ENVIRONMENT} | Registro: {log_path} | Destino: {XML_DIR}")
-
-    failures = download(log_path, only_cnpj, args.limit)
+    failures = download(keys)
     if args.pdf:
         failures += generate_pdfs(only_cnpj)
     return 1 if failures else 0

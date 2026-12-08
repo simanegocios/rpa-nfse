@@ -34,6 +34,9 @@ from municipalities import MUNICIPALITIES
 NS = "{http://www.sped.fazenda.gov.br/nfse}"
 LOGO_PATH = Path(__file__).with_name("assets") / "nfse-logo.png"
 QR_URL = "https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave="
+# QR Code: posição e tamanho mínimo da NT 008 (cm), ampliado em 10%
+QR_LEFT, QR_TOP, QR_MIN_SIZE = 17.48, 1.67, 1.52
+QR_SCALE = 1.10
 EMPTY = "-"  # NT 008, nota 12: campo sem informação no XML
 
 # Descrições dos códigos do leiaute da DPS/NFS-e (Anexo I, v1.01), que a NT 008 manda
@@ -591,10 +594,14 @@ class Danfse:
     def draw_qr(self):
         widget = QrCodeWidget(QR_URL + self.data.access_key)
         left, bottom, right, top = widget.getBounds()
-        size = 1.52 * cm
-        drawing = Drawing(size, size, transform=[size / (right - left), 0, 0, size / (top - bottom), 0, 0])
+        # 10% acima do mínimo da NT (1,52 cm), para ler melhor na tela e impresso. Cresce
+        # em volta do centro da posição da NT, sem encostar no texto de baixo (3,36 cm)
+        size = QR_MIN_SIZE * QR_SCALE
+        offset = (size - QR_MIN_SIZE) / 2
+        size_pt = size * cm
+        drawing = Drawing(size_pt, size_pt, transform=[size_pt / (right - left), 0, 0, size_pt / (top - bottom), 0, 0])
         drawing.add(widget)
-        renderPDF.draw(drawing, self.canvas, 17.48 * cm, self.y(1.67 + 1.52))
+        renderPDF.draw(drawing, self.canvas, (QR_LEFT - offset) * cm, self.y(QR_TOP - offset + size))
         lines = ["A autenticidade desta NFS-e pode ser verificada",
                  "pela leitura deste código QR ou pela consulta da",
                  "chave de acesso no portal nacional da NFS-e"]
