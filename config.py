@@ -5,8 +5,10 @@ exige AMBIENTE nem as URLs do portal: por isso os scripts sem navegador
 (check_certificates.py, rename_danfse.py) importam daqui e não do portal.py.
 O que depende do ambiente (URLs, origem do certificado, login) fica em portal.py.
 
+environment() valida AMBIENTE só quando chamada (portal.py e nfse_api.py).
+
 Importado por: main.py, portal.py, portal_session.py, check_emissions.py,
-check_certificates.py, open_portal.py e rename_danfse.py.
+check_certificates.py, open_portal.py, rename_danfse.py, nfse_api.py e download_xml.py.
 Detalhes de cada variável: CLAUDE.md, seção "Configuração".
 """
 
@@ -25,3 +27,16 @@ DANFSE_DIR = Path(os.environ.get("DANFSE_DIR", "./notas-emitidas"))
 CERTS_MAP_PATH = Path(os.environ.get("CERTS_MAP_PATH", "./certificados/certificados.json"))
 # Planilha opcional com os dados fixos de cada emissor; vazio = só a planilha de notas
 COMPANIES_PATH = os.environ.get("COMPANIES_PATH", "").strip() or None
+
+# Ambiente: AMBIENTE=homologacao ou producao; escolhe o sufixo das variáveis
+# (ex.: CERT_ORIGIN_HOMOLOGACAO). Não é lido na importação, para os scripts que
+# não dependem do ambiente continuarem funcionando sem ele
+ENVIRONMENTS = {"homologacao": "HOMOLOGACAO", "producao": "PRODUCAO"}
+
+
+def environment() -> tuple[str, str]:
+    # Devolve (ambiente, sufixo das variáveis); valor inválido aborta quem chamou
+    name = os.environ.get("AMBIENTE", "").strip().lower()
+    if name not in ENVIRONMENTS:
+        raise ValueError(f"AMBIENTE inválido no .env: {name!r} (use homologacao ou producao)")
+    return name, ENVIRONMENTS[name]
