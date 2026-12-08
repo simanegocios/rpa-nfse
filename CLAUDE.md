@@ -8,6 +8,8 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 
 ## Comandos
 
+O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/README.md). Ao criar ou mudar um script, atualize o arquivo correspondente lá.
+
 ```powershell
 # Executar (Windows, venv local com Python 3.11)
 .venv\Scripts\python.exe main.py
