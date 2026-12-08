@@ -5,7 +5,8 @@ acesso por emissor, confere os certificados e baixa o XML das notas que ainda
 não estão em DANFSE_DIR/xml/<ambiente>/ (pode rodar quantas vezes quiser).
 Notas "a confirmar" ou sem chave são listadas para conferência no portal.
 Com --pdf, gera também o DANFSe (danfse_pdf.py) de cada XML salvo que ainda não
-tem PDF com o mesmo nome em DANFSE_DIR, sem captcha.
+tem PDF com o mesmo nome em DANFSE_DIR, sem captcha, com a marca d'água
+CANCELADA ou SUBSTITUÍDA quando a nota tem o evento correspondente.
 Com --chave, ignora o registro e baixa só as chaves informadas (de qualquer emissor
 do mapa de certificados); com --pdf, gera o DANFSe só dessas notas.
 Sai com código 1 se algum download ou PDF falhar.
@@ -22,7 +23,7 @@ from config import CERTS_MAP_PATH, DANFSE_DIR
 from danfse_pdf import save_danfse
 from emission_log import EmissionLog
 from invoices import parse_cnpj
-from nfse_api import (ACCESS_KEY_RE, ENVIRONMENT, XML_DIR, NfseApiError, fetch_nfse_xml, issuer_cnpj,
+from nfse_api import (ACCESS_KEY_RE, ENVIRONMENT, XML_DIR, NfseApiError, fetch_nfse_xml, fetch_watermark, issuer_cnpj,
                       read_access_key, save_nfse_xml, saved_access_keys, ssl_context)
 
 
@@ -85,26 +86,54 @@ def download(keys: list[str]) -> int:
 
 def generate_pdfs(only_cnpj: str | None, only_keys: set[str] | None = None) -> int:
     # DANFSe de cada XML salvo sem PDF de mesmo nome; devolve o número de falhas.
-    # only_keys (--chave) limita às notas pedidas
-    generated = failures = 0
+    # only_keys (--chave) limita às notas pedidas. Antes de gerar, consulta os eventos
+    # da nota (cancelamento, substituição) para a marca d'água: o XML não os mostra
+    to_generate: dict[str, list[tuple[str, bytes, str]]] = {}
+    failures = 0
     for xml_path in sorted(XML_DIR.glob("*.xml")):
         try:
             xml = xml_path.read_bytes()
             key = read_access_key(xml)
-            if only_cnpj and issuer_cnpj(key) != only_cnpj:
-                continue
-            if only_keys is not None and key not in only_keys:
-                continue
-            path = save_danfse(xml, DANFSE_DIR, xml_path.stem)
-            if path is None and only_keys is not None:
-                print(f"DANFSe já existe, mantido: {xml_path.stem}.pdf")
-        except Exception as error:
+        except (NfseApiError, OSError) as error:
             failures += 1
-            print(f"FALHOU o DANFSe de {xml_path.name}: {error}")
+            print(f"FALHOU a leitura de {xml_path.name}: {error}")
             continue
-        if path:
-            generated += 1
-            print(f"DANFSe gerado: {path.name}")
+        if only_cnpj and issuer_cnpj(key) != only_cnpj:
+            continue
+        if only_keys is not None and key not in only_keys:
+            continue
+        if (DANFSE_DIR / f"{xml_path.stem}.pdf").exists():
+            if only_keys is not None:
+                print(f"DANFSe já existe, mantido: {xml_path.stem}.pdf")
+            continue
+        to_generate.setdefault(issuer_cnpj(key), []).append((key, xml, xml_path.stem))
+    if not to_generate:
+        print(f"DANFSe: 0 gerado(s), {failures} falha(s)")
+        return failures
+
+    try:
+        certificates = prepare_certificates(CERTS_MAP_PATH, list(to_generate))
+    except CertificateError as error:
+        print(error)
+        return failures + sum(len(items) for items in to_generate.values())
+
+    generated = 0
+    for cnpj, items in to_generate.items():
+        certificate = certificates[cnpj]
+        context = ssl_context(certificate)
+        for key, xml, name in items:
+            try:
+                # Sem a consulta dos eventos não gera: um PDF sem "CANCELADA" de uma
+                # nota cancelada seria pior que nenhum
+                watermark = fetch_watermark(context, certificate, key)
+                path = save_danfse(xml, DANFSE_DIR, name, watermark)
+            except Exception as error:
+                failures += 1
+                print(f"FALHOU o DANFSe de {name}: {error}")
+                continue
+            if path:
+                generated += 1
+                print(f"DANFSe gerado: {path.name}" + (f" ({watermark})" if watermark else ""))
     print(f"DANFSe: {generated} gerado(s), {failures} falha(s)")
     return failures
 

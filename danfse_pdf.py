@@ -101,6 +101,7 @@ STUB_HEIGHT = 0.67
 BORDER_BOTTOM = 29.40  # A4 tem 29,7 cm
 SHADE = Color(0.95, 0.95, 0.95)  # cinza claro, 5% (item 2.2.3)
 WATERMARK_GRAY = Color(0.65, 0.65, 0.65)  # K35 (item 2.5)
+WATERMARK_SIZE = 72  # pt; a NT pede no mínimo 50
 RED = Color(1, 0, 0)
 PAD = 3.3  # pt, recuo do texto dentro do campo
 LABEL_DROP = 8.5  # pt, do topo do campo até a linha de base do rótulo
@@ -697,16 +698,27 @@ class Danfse:
         self.line(STUB_TOP - 0.2)
 
     def draw_watermark(self, text: str):
+        # Diagonal, Arial, cinza K35, bem acima do mínimo de 50 pt (NT 008, item 2.5).
+        # Só o contorno e por baixo do conteúdo, como no DANFSe oficial, para não
+        # esconder os campos
         self.canvas.saveState()
-        self.canvas.setFillColor(WATERMARK_GRAY)
-        self.canvas.setFont(FONTS["LabelRegular"], 90)
+        self.canvas.setStrokeColor(WATERMARK_GRAY)
+        self.canvas.setLineWidth(0.6)
         self.canvas.translate(A4[0] / 2, A4[1] / 2)
-        self.canvas.rotate(55)
-        self.canvas.drawCentredString(0, 0, text)
+        self.canvas.rotate(42)
+        label = self.canvas.beginText()
+        label.setFont(FONTS["LabelRegular"], WATERMARK_SIZE)
+        label.setTextRenderMode(1)  # só o contorno
+        label.setTextOrigin(-pdfmetrics.stringWidth(text, FONTS["LabelRegular"], WATERMARK_SIZE) / 2,
+                            -WATERMARK_SIZE / 3)
+        label.textOut(text)
+        self.canvas.drawText(label)
         self.canvas.restoreState()
 
     def render(self, watermark: str | None = None) -> bytes:
         info_bottom = STUB_TOP - 0.2  # o quadro principal termina antes do canhoto
+        if watermark:
+            self.draw_watermark(watermark)
         self.draw_header()
         self.draw_identification()
         self.draw_party("PRESTADOR / FORNECEDOR", self.data.provider(), "", provider=True)
@@ -741,8 +753,6 @@ class Danfse:
         self.draw_info(info_bottom)
         self.draw_border()
         self.draw_stub()
-        if watermark:
-            self.draw_watermark(watermark)
         self.canvas.showPage()
         self.canvas.save()
         return self.buffer.getvalue()
@@ -754,12 +764,12 @@ def render_danfse(xml: bytes, watermark: str | None = None) -> bytes:
     return Danfse(NfseData(xml)).render(watermark)
 
 
-def save_danfse(xml: bytes, directory: Path, name: str) -> Path | None:
+def save_danfse(xml: bytes, directory: Path, name: str, watermark: str | None = None) -> Path | None:
     # Grava "<name>.pdf" em directory. Não sobrescreve: se já existe um DANFSe com
     # esse nome (ex.: baixado do portal), devolve None
     path = directory / f"{name}.pdf"
     if path.exists():
         return None
     directory.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(render_danfse(xml))
+    path.write_bytes(render_danfse(xml, watermark))
     return path
