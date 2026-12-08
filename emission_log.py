@@ -213,6 +213,10 @@ class EmissionLog:
         except InvoiceReadError as error:
             raise InvoiceReadError(f"{self.path}: {error}") from error
 
+    def rows(self) -> list[dict[str, object]]:
+        # Todas as linhas do registro (download_xml.py), agrupadas por identidade da nota
+        return [row for rows in self.entries.values() for row in rows]
+
     def ensure_writable(self):
         # O Excel trava o arquivo aberto. Melhor descobrir antes de abrir o navegador
         # do que depois de uma nota emitida

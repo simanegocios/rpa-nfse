@@ -30,6 +30,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from certificates import Certificate, prepare_certificates
 from danfse import rename_danfse
+from nfse_api import NfseApiError, fetch_nfse_xml, save_nfse_xml, ssl_context
 from emission_log import STATUS_EMITTED, STATUS_UNCONFIRMED, EmissionLog
 from countries import BRAZIL
 from currencies import CURRENCIES
@@ -504,10 +505,32 @@ def print_issuer_summary(certificates: dict[str, Certificate], invoices_by_issue
                       f"serviço {invoice.service_name or '(nenhum)'} | código {invoice.service_code}")
 
 
-def emit_invoice(page: Page, invoice: Invoice, emission_log: EmissionLog):
+def download_xml(api_context, certificate: Certificate, access_key: str):
+    # XML pela API, sem captcha. Nunca interrompe: a nota já está no registro, e o
+    # download_xml.py baixa depois o que faltou
+    if api_context is None:
+        print("AVISO: XML não baixado (sem conexão com a API); rode o download_xml.py depois")
+        return
+    try:
+        print("XML salvo em", save_nfse_xml(fetch_nfse_xml(api_context, certificate, access_key)))
+    except (NfseApiError, OSError) as error:
+        print(f"AVISO: XML não baixado ({error}); rode o download_xml.py depois")
+
+
+def open_api(certificate: Certificate):
+    # Conexão com a API do XML, uma por emissor. Uma falha aqui não impede a emissão:
+    # o XML fica para o download_xml.py
+    try:
+        return ssl_context(certificate)
+    except (NfseApiError, ValueError, OSError) as error:
+        print(f"AVISO: sem conexão com a API do XML ({error}); os XMLs ficam para o download_xml.py")
+        return None
+
+
+def emit_invoice(page: Page, invoice: Invoice, emission_log: EmissionLog, certificate: Certificate, api_context):
     # Emite a nota que está na tela de revisão. A ordem é o que impede nota duplicada ou
-    # sem registro: emitir -> registrar (com a chave) -> só então baixar o DANFSe, que
-    # depende de uma pessoa resolver o captcha e pode falhar sem afetar o registro
+    # sem registro: emitir -> registrar (com a chave) -> XML pela API -> só então baixar o
+    # DANFSe, que depende de uma pessoa resolver o captcha e pode falhar sem afetar o registro
     try:
         emit_step(page)
     except BaseException:
@@ -527,6 +550,7 @@ def emit_invoice(page: Page, invoice: Invoice, emission_log: EmissionLog):
             f"chave de acesso não foi encontrada na tela de sucesso. Copie a chave do portal para a "
             f"coluna chave_acesso, baixe o DANFSe pelo portal e rode de novo para as próximas notas")
     print("Chave de acesso:", access_key)
+    download_xml(api_context, certificate, access_key)
     try:
         print("DANFSe salvo em", download_danfse(page, DANFSE_DIR))
     except BaseException:
@@ -567,6 +591,7 @@ def main():
             certificate = certificates[cnpj]
             print(f"--- Emissor: {certificate.holder} ({cnpj})")
             context = open_context(browser, certificate)
+            api_context = open_api(certificate) if EMIT_NFSE else None
             page = context.new_page()
             login(page)
 
@@ -579,7 +604,7 @@ def main():
                     print(f"EMIT_NFSE desligado: conferindo a revisão sem emitir ({invoice.taker_label})")
                     input("Confira a revisão no navegador e tecle Enter para seguir para a próxima nota...")
                     continue
-                emit_invoice(page, invoice, emission_log)
+                emit_invoice(page, invoice, emission_log, certificate, api_context)
 
             context.close()
 

@@ -13,16 +13,13 @@ import os
 
 from playwright.sync_api import Browser, Page
 
-import config  # noqa: F401  (carrega o .env antes de ler as variáveis abaixo)
 from certificates import Certificate
+from config import environment
 
 # Ambiente do portal: AMBIENTE=homologacao ou producao no .env; escolhe o
-# sufixo das variáveis (ex.: CERT_ORIGIN_HOMOLOGACAO ou CERT_ORIGIN_PRODUCAO)
-ENVIRONMENTS = {"homologacao": "HOMOLOGACAO", "producao": "PRODUCAO"}
-ENVIRONMENT = os.environ.get("AMBIENTE", "").strip().lower()
-if ENVIRONMENT not in ENVIRONMENTS:
-    raise ValueError(f"AMBIENTE inválido no .env: {ENVIRONMENT!r} (use homologacao ou producao)")
-ENV_SUFFIX = ENVIRONMENTS[ENVIRONMENT]
+# sufixo das variáveis (ex.: CERT_ORIGIN_HOMOLOGACAO ou CERT_ORIGIN_PRODUCAO).
+# Um valor inválido aborta já na importação
+ENVIRONMENT, ENV_SUFFIX = environment()
 
 # Origem que exige o certificado: apenas esquema + host, SEM caminho
 CERT_ORIGIN = os.environ[f"CERT_ORIGIN_{ENV_SUFFIX}"]

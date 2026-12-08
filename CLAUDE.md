@@ -35,6 +35,11 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
 
+# Baixar pela API (sem captcha) o XML das notas do registro do ambiente atual que
+# ainda não estão em DANFSE_DIR/xml/<ambiente>/. Só leitura; pode rodar de novo à vontade.
+# --cnpj só um emissor; --limit N no máximo N notas. Sai com código 1 se algum download falhar
+.venv\Scripts\python.exe download_xml.py [--cnpj CNPJ] [--limit N]
+
 # Gravar um fluxo novo no portal para mapear campos: loga com o certificado
 # escolhido (menu ou CNPJ no argumento) e abre o Inspector com page.pause()
 .venv\Scripts\python.exe record_session.py [cnpj]
@@ -48,7 +53,7 @@ RPA em Python + Playwright (síncrono) que emite NFS-e no **Emissor Nacional** (
 .venv\Scripts\python.exe -m playwright codegen <url>
 ```
 
-O projeto não tem testes automatizados, lint nem build. A validação é feita rodando contra a **homologação** (Produção Restrita, sem valor fiscal). Lá o Claude Code está autorizado a abrir o portal com o `open_portal.py` (CNPJ do emissor da nota de teste ou outro do mapa de certificados), rodar o `main.py` e **emitir notas de teste** para investigar problemas; só o download do DANFSe/XML depende de uma pessoa, por causa do hCaptcha. Na **produção**, nunca emitir: só `EMIT_NFSE=false` (para na revisão), e a emissão real fica com o usuário.
+O projeto não tem testes automatizados, lint nem build. A validação é feita rodando contra a **homologação** (Produção Restrita, sem valor fiscal). Lá o Claude Code está autorizado a abrir o portal com o `open_portal.py` (CNPJ do emissor da nota de teste ou outro do mapa de certificados), rodar o `main.py` e **emitir notas de teste** para investigar problemas; só o download do DANFSe pelo portal depende de uma pessoa, por causa do hCaptcha (o XML vem pela API, sem captcha, e o `download_xml.py` pode rodar à vontade na homologação). Na **produção**, nunca emitir: só `EMIT_NFSE=false` (para na revisão), e a emissão real fica com o usuário. O `download_xml.py` só lê, mas na produção também quem roda é o usuário.
 
 ## Arquitetura
 
@@ -115,14 +120,19 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 - `danfse.py`: lê o texto do PDF com a `pypdf` e renomeia o DANFSe para `NFSe <número> - <prestador> x <tomador>.pdf`.
   - `download_danfse` renomeia logo depois de salvar. Se a leitura falhar ou o nome já existir, o PDF fica com o nome da chave de acesso e o script só avisa. Nunca sobrescreve.
   - `rename_danfse.py` aplica o mesmo a todos os PDFs de `DANFSE_DIR`, para os baixados antes.
-- `config.py`: carrega o `.env` e expõe o que não depende do ambiente: `DANFSE_DIR`, `CERTS_MAP_PATH`, `COMPANIES_PATH` e `EMIT_NFSE`. Não exige `AMBIENTE`, por isso os scripts sem navegador (`check_certificates.py`, `rename_danfse.py`) importam só dele.
+- `config.py`: carrega o `.env` e expõe o que não depende do ambiente: `DANFSE_DIR`, `CERTS_MAP_PATH`, `COMPANIES_PATH` e `EMIT_NFSE`. Não exige `AMBIENTE` na importação, por isso os scripts sem navegador (`check_certificates.py`, `rename_danfse.py`) importam só dele. `environment()` valida `AMBIENTE` só quando chamada e devolve `(ambiente, sufixo)`: é o que o `portal.py` e o `nfse_api.py` usam.
+- `nfse_api.py`: XML da NFS-e pela API da SEFIN Nacional (`GET {NFSE_API_URL_*}/nfse/{chave}`), com mTLS e o mesmo certificado A1 do login. Sem Playwright, para o `download_xml.py` não abrir navegador. Só leitura.
+  - `ssl_context(certificate)`: reaproveita o `Certificate` do `certificates.py` (`pfx` + `passphrase`). O `ssl` só lê a chave de arquivo, então ela vai para um PEM temporário cifrado com uma senha aleatória e apagado logo depois do `load_cert_chain`. As CAs vêm do `certifi` (ver Particularidades).
+  - `fetch_nfse_xml(context, certificate, chave)`: recusa, antes do pedido, chave fora de `[0-9A-Z]{50}` ou de outro emissor (o CNPJ fica nas posições 10 a 23 da chave). Decodifica `nfseXmlGZipB64` (Base64 + gzip; campos do JSON lidos sem caixa) e confere se o Id do XML (`NFS<chave>`) é a chave pedida. Erros viram `NfseApiError` com o código e a descrição da API (ex.: `E2401 Chave de acesso não encontrada`).
+  - `save_nfse_xml`: grava em `DANFSE_DIR/xml/<ambiente>/NFSe <número> - <prestador> x <tomador>.xml` (do próprio XML, com o `clean_filename` do `danfse.py`). Nunca sobrescreve: mesmo conteúdo é aceito como já salvo; nome ocupado por outro conteúdo vira `NFSe <chave>.xml`. `saved_access_keys` lê as chaves dos XMLs já salvos pelo conteúdo, não pelo nome.
+- `download_xml.py`: lê o registro do ambiente (`EmissionLog.rows()`), escolhe o certificado pelo CNPJ da chave, confere-os com `prepare_certificates` e baixa só as chaves sem XML salvo. As linhas sem chave (`a confirmar` ou anteriores à coluna) são listadas para conferência no portal, sem contar como falha.
 - `currencies.py`: sigla ISO 4217 → (número ISO 4217, nome no portal). Ver "Comércio exterior" em Particularidades do portal.
-- `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.
+- `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação com `config.environment()` (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.
 - `main.py`: todo o fluxo no navegador.
   - As notas são agrupadas por `issuer_cnpj` na ordem da primeira aparição. Cada emissor ganha um contexto novo (`open_context`) e um login próprio, porque o Playwright só aceita um certificado por origem em cada contexto. O `origin` precisa ser **só esquema + host** (`CERT_ORIGIN_*`), sem caminho.
   - Para cada nota, `fill_invoice`: `fill_people_step` (com `fill_foreign_taker` no exterior) → `fill_service_step` (com `fill_foreign_trade` e `fill_work_site` no fim) → `fill_values_step` (com `fill_iss_withholding` na retenção). Depois, `emit_invoice`.
   - `main()` é o roteiro: carrega as planilhas → `skip_registered` (pula as notas do registro e para nas possíveis duplicatas) → `prepare_certificates` → `print_issuer_summary` → laço por emissor e por nota.
-  - `emit_invoice` concentra a ordem que impede nota duplicada ou sem registro: `emit_step` (na falha, grava `a confirmar` e para) → `read_access_key` → `record` como `emitida` (sem a chave, para) → `download_danfse`. Mantenha essa ordem ao acrescentar passos depois da emissão.
+  - `emit_invoice` concentra a ordem que impede nota duplicada ou sem registro: `emit_step` (na falha, grava `a confirmar` e para) → `read_access_key` → `record` como `emitida` (sem a chave, para) → `download_xml` (XML pela API; uma falha só avisa, porque a nota já está no registro e o `download_xml.py` repõe) → `download_danfse`. Mantenha essa ordem ao acrescentar passos depois da emissão. A conexão com a API (`open_api`) é aberta uma vez por emissor, só com `EMIT_NFSE=true`; se falhar, a emissão segue sem o XML.
   - `fill_invoice` para na tela de revisão, sem pausa e sem emitir. É o ponto de entrada para testes de integração; a espera do modo de conferência fica no `main()`.
   - Helpers por tipo de componente do portal:
     - `select_chosen` / `select_chosen_by_text` para Chosen.js: setam o `<select>` escondido via jQuery e disparam `change`.
@@ -132,9 +142,10 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
 
 ### Configuração (`.env`, ver `.env.example`)
 
-O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos pelo `portal.py`; `DPS_PEOPLE_URL_*` e `INVOICES_PATH`, pelo `main.py`; `PORTAL_*`, pelo `check_emissions.py`.
+O `.env` é carregado pelo `config.py`. `AMBIENTE` é validado pelo `config.environment()`; `CERT_ORIGIN_*` é lido pelo `portal.py`; `NFSE_API_URL_*`, pelo `nfse_api.py`; `DPS_PEOPLE_URL_*` e `INVOICES_PATH`, pelo `main.py`; `PORTAL_*`, pelo `check_emissions.py`.
 
 - `AMBIENTE=homologacao|producao` escolhe o sufixo das variáveis (`CERT_ORIGIN_HOMOLOGACAO`, `DPS_PEOPLE_URL_PRODUCAO` etc.). Um valor inválido aborta o script.
+- `NFSE_API_URL_HOMOLOGACAO` / `NFSE_API_URL_PRODUCAO`: URL base da API da SEFIN Nacional (`https://sefin.producaorestrita.nfse.gov.br/SefinNacional` e `https://sefin.nfse.gov.br/SefinNacional`). Sem ela, o `main.py` emite sem baixar o XML e o `download_xml.py` para com erro.
 - `CERTS_MAP_PATH` (padrão `./certificados/certificados.json`): o mapa `{"<cnpj>": {"pfx": "...", "passphrase": "..."}}`, com o `pfx` relativo à pasta do JSON. O formato está em `certificados/certificados.exemplo.json`, o único arquivo dessa pasta que vai para o Git.
 - `INVOICES_PATH`: a planilha `.xlsx` de entrada (em `solicitacoes/`; só `*.exemplo.xlsx` vai para o Git). Outra extensão aborta na leitura.
 - `COMPANIES_PATH` (opcional): a planilha de empresas (abas Empresas e, opcional, Serviços), normalmente `solicitacoes/empresas.xlsx`. Sem ela, o comportamento é o de antes. A alíquota do Simples pode ficar em Empresas, mas muda todo mês (RBT12): o resumo por emissor mostra a alíquota usada para ser conferida.
@@ -152,7 +163,10 @@ O `.env` é carregado pelo `config.py`. `AMBIENTE` e `CERT_ORIGIN_*` são lidos 
   - O campo do valor em moeda estrangeira (`#ComercioExterior_ValorServicoMoedaEstrangeira`) saiu; o script preenche "Valor Total da Fatura de Serviços" (`#ComercioExterior_ValorTotalFatura`) quando o antigo não existe. Confirmado no XML (12/2026): no layout 1.02 da 1.8.0.0, `<vFatura>` ocupa o lugar de `<vServMoeda>` (layout 1.01), com o mesmo valor, e `<tpMoeda>` traz o código do Banco Central (`220`) no lugar do ISO (`840`). A seção também ganhou número da fatura, DU-E/DUIMP e número do contrato, não preenchidos.
   - A etapa Pessoas ganhou "Compras governamentais" e "Destinatário do serviço" (IBS/CBS), desabilitadas com IBS/CBS = Não; a etapa Serviço ganhou situação/classificação tributária e indicador da operação (IBS/CBS), também desabilitados.
 - **A ordem dos campos difere entre os ambientes.** Na produção, a pergunta "Preencher informações IBS/CBS?" vem antes da data de competência; na homologação, depois. `fill_people_step` detecta qual aparece primeiro. Não simplifique essa lógica.
-- **O download do DANFSe exige hCaptcha resolvido por uma pessoa.** O script espera até 5 min (`CAPTCHA_TIMEOUT_MS`). Os cliques no captcha nunca devem ser automatizados. O PDF precisa de `download.save_as()`, porque a pasta temporária do Playwright é apagada quando o navegador fecha.
+- **XML pela API (verificado na homologação em 12/2026).** `GET /nfse/{chave}` com o certificado do emissor devolve 200 com `{tipoAmbiente, versaoAplicativo, dataHoraProcessamento, chaveAcesso, nfseXmlGZipB64}`. Aceita a chave com letras da versão 1.8.0.0. Chave inexistente: 404 com `E2401`. Na POC `nfse-poc`, o XML da API foi idêntico byte a byte ao baixado no portal.
+- **O Python no Windows não confia no servidor da SEFIN** (`CERTIFICATE_VERIFY_FAILED`): a cadeia termina na GlobalSign Root R46, que não está no repositório do Windows lido pelo `ssl`. Por isso o `nfse_api.py` usa o pacote de CAs do `certifi`. Não troque por `verify=False`.
+- **A API de DANFSe (PDF) foi suspensa em 03/08/2026** (NT 008 v1.02): o DANFSe passa a ser gerado pelo software do emitente a partir do XML. Pela API só sai o XML.
+- **O download do DANFSe pelo portal exige hCaptcha resolvido por uma pessoa.** O script espera até 5 min (`CAPTCHA_TIMEOUT_MS`). Os cliques no captcha nunca devem ser automatizados. O PDF precisa de `download.save_as()`, porque a pasta temporária do Playwright é apagada quando o navegador fecha.
 - **Os campos numéricos têm máscara de 2 casas.** Com mais casas os dígitos se deslocam (`0,879` vira `8,79`), por isso `parse_two_decimals` recusa esses valores.
 - **A busca de município não aceita "/".** Digita-se só a cidade, e o resultado é comparado com `Cidade/UF` normalizado (sem acento nem caixa, hífen e apóstrofo tratados como espaço).
 - Com tomador no Brasil, o nome é somente leitura: o portal o preenche após a busca do CPF/CNPJ. Por isso `nome_tomador` só é lida com tomador no exterior (em planilha antiga, com Brasil, é ignorada).
@@ -221,4 +235,4 @@ Os arquivos em `certificados/` seguem o padrão `<CNPJ>-<Razao-Social>.pfx`.
 
 ## Pendências / ideias
 
-- Pesquisar se a API oficial da NFS-e Nacional fornece o DANFSe/XML pela chave de acesso com o mesmo certificado A1, o que eliminaria o captcha. Ainda não verificado.
+- Gerar o DANFSe localmente a partir do XML, no leiaute da NT 008 (A4, QR Code para a Consulta Pública, tarja "SEM VALIDADE JURÍDICA" com `tpAmb` = 2), o que elimina o captcha. Plano: `danfse_pdf.py` com o `reportlab`; referência visual: o DANFSe oficial da nota 5 da homologação. As marcas CANCELADA/SUBSTITUÍDA dependem de consultar eventos e ficam para depois.
