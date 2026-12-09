@@ -79,6 +79,9 @@ FOREIGN_TRADE_COLUMNS = (
     "modo_prestacao", "vinculo_partes", "moeda", "valor_moeda_estrangeira",
     "mecanismo_apoio_prestador", "mecanismo_apoio_tomador", "movimentacao_temp_bens", "compartilhar_mdic",
 )
+# Opcionais mesmo com a seção exigida: desde a 1.8.0.0 o "Valor Total da Fatura de
+# Serviços" não tem "*" (ex.: tomador no exterior pagando em reais, moeda BRL)
+OPTIONAL_FOREIGN_TRADE_COLUMNS = ("valor_moeda_estrangeira",)
 # Retenção do ISSQN: só com iss_retido = Sim. Opcionais no cabeçalho (planilhas antigas
 # continuam valendo) e herdadas de Empresas célula a célula, como o comércio exterior
 ISS_WITHHOLDING_COLUMNS = ("iss_retido_por", "aliquota_iss_retido")
@@ -242,7 +245,7 @@ class ForeignTrade:
     service_mode: str
     party_link: str
     currency: str  # sigla ISO 4217, ex.: USD (ver currencies.py)
-    foreign_amount: Decimal  # valor do serviço na moeda estrangeira
+    foreign_amount: Decimal | None  # valor do serviço na moeda estrangeira; None = não informado
     provider_support: str
     taker_support: str
     temporary_goods: str
@@ -1069,10 +1072,11 @@ def parse_row(row: tuple[Cell, ...], formula_row: tuple[Cell, ...], header: dict
     if location == LOCATION_ABROAD or service_country != BRAZIL:
         reason = ("a nota tem tomador no exterior" if location == LOCATION_ABROAD else "a prestação é no exterior") + \
             ", e o portal exige as informações de comércio exterior"
-        trade = {column: value_of(column, True, reason) for column in FOREIGN_TRADE_COLUMNS}
+        trade = {column: value_of(column, column not in OPTIONAL_FOREIGN_TRADE_COLUMNS, reason)
+                 for column in FOREIGN_TRADE_COLUMNS}
         foreign_trade = ForeignTrade(
             service_mode=trade["modo_prestacao"], party_link=trade["vinculo_partes"], currency=trade["moeda"],
-            foreign_amount=trade["valor_moeda_estrangeira"], provider_support=trade["mecanismo_apoio_prestador"],
+            foreign_amount=trade["valor_moeda_estrangeira"] or None, provider_support=trade["mecanismo_apoio_prestador"],
             taker_support=trade["mecanismo_apoio_tomador"], temporary_goods=trade["movimentacao_temp_bens"],
             share_with_mdic=trade["compartilhar_mdic"],
         )

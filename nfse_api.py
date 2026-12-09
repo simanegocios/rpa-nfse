@@ -37,8 +37,9 @@ API_URL = os.environ.get(f"NFSE_API_URL_{ENV_SUFFIX}", "").strip().rstrip("/")
 XML_DIR = DANFSE_DIR / "xml" / ENVIRONMENT
 TIMEOUT_SECONDS = 30
 
-# Chave de acesso: 50 caracteres. Na produção só dígitos; na versão 1.8.0.0 do
-# portal (homologação) ela termina com letras maiúsculas, e a API aceita assim
+# Chave de acesso: 50 caracteres. Antes só dígitos; na versão 1.8.0.0 do portal ela
+# termina com letras maiúsculas. A API da homologação aceita assim; a da produção
+# (SefinNacional_1.6.0, 12/2026) ainda não (ver letter_key_hint)
 ACCESS_KEY_RE = re.compile(r"[0-9A-Z]{50}")
 # O CNPJ do emissor ocupa as posições 10 a 23 da chave
 KEY_CNPJ = slice(9, 23)
@@ -106,6 +107,18 @@ def error_message(status: int, raw: bytes) -> str:
     return f"HTTP {status}"
 
 
+def letter_key_hint(access_key: str, status: int, raw: bytes) -> str:
+    # A produção passou a gerar chaves com letras no fim (portal 1.8.0.0, 12/2026) antes de
+    # a API ser atualizada: a SefinNacional_1.6.0 responde 400 E2406 ("deve conter 50
+    # números"). A falha é da API, não da nota: explica e diz como obter o XML
+    if status != 400 or access_key.isdigit() or b"E2406" not in raw:
+        return ""
+    return (f". A API da SEFIN deste ambiente ({ENVIRONMENT}) ainda não aceita chave de acesso com letras, que o "
+            f"portal já gera: a nota existe, só não sai pela API. Baixe o XML pelo portal (open_portal.py, "
+            f"\"Baixar XML\"), copie-o para {XML_DIR} e rode download_xml.py --pdf para gerar o DANFSe; ou "
+            f"rode download_xml.py de novo quando a API for atualizada")
+
+
 def check_key(certificate: Certificate, access_key: str):
     # Confere a chave antes de qualquer pedido: só consulta notas do próprio emissor
     if not ACCESS_KEY_RE.fullmatch(access_key):
@@ -151,7 +164,8 @@ def fetch_nfse_xml(context: ssl.SSLContext, certificate: Certificate, access_key
     check_key(certificate, access_key)
     status, raw = get(context, f"nfse/{access_key}")
     if status != 200:
-        raise NfseApiError(error_message(status, raw))
+        hint = letter_key_hint(access_key, status, raw)
+        raise NfseApiError(error_message(status, raw).rstrip(".") + hint if hint else error_message(status, raw))
     try:
         encoded = lower_keys(json.loads(raw)).get("nfsexmlgzipb64")
         xml = gzip.decompress(base64.b64decode(encoded, validate=True))

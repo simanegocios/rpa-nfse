@@ -233,12 +233,14 @@ def fill_foreign_trade(page: Page, invoice: Invoice):
     select_chosen_option(page, "ComercioExterior_ModoPrestacao", trade.service_mode)
     select_chosen_option(page, "ComercioExterior_VinculoPrestacao", trade.party_link)
     fill_currency(page, trade.currency)
-    # Valor do serviço na moeda estrangeira. A 1.8.0.0 (homologação, 12/2026) trocou o campo
-    # "valor em moeda estrangeira" por "Valor Total da Fatura de Serviços"
-    amount = page.locator("#ComercioExterior_ValorServicoMoedaEstrangeira")
-    if not amount.count():
-        amount = page.locator("#ComercioExterior_ValorTotalFatura")
-    amount.fill(format_decimal(trade.foreign_amount))
+    # Valor do serviço na moeda estrangeira. A 1.8.0.0 trocou o campo "valor em moeda
+    # estrangeira" por "Valor Total da Fatura de Serviços", que deixou de ser obrigatório:
+    # sem valor na planilha o campo fica vazio
+    if trade.foreign_amount is not None:
+        amount = page.locator("#ComercioExterior_ValorServicoMoedaEstrangeira")
+        if not amount.count():
+            amount = page.locator("#ComercioExterior_ValorTotalFatura")
+        amount.fill(format_decimal(trade.foreign_amount))
     select_chosen_option(page, "ComercioExterior_MecanismoApoioPrestador", trade.provider_support)
     select_chosen_option(page, "ComercioExterior_MecanismoApoioTomador", trade.taker_support)
     select_chosen_option(page, "ComercioExterior_MovimentacaoTempBens", trade.temporary_goods)
