@@ -36,7 +36,8 @@ O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/READ
 
 # Planilha de análise dos XMLs já emitidos (pasta com uma subpasta por empresa), para mapear
 # a aba Serviços: grava <pasta>/analise-servicos.xlsx. Só lê arquivos locais
-.venv\Scripts\python.exe analyze_xml.py <pasta> [--saida arquivo.xlsx] [--desde AAAA-MM]
+# Compara com a planilha de empresas (COMPANIES_PATH ou --empresas) e confere os certificados do mapa
+.venv\Scripts\python.exe analyze_xml.py <pasta> [--saida arquivo.xlsx] [--desde AAAA-MM] [--empresas X.xlsx] [--certificados X.json]
 
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
@@ -149,6 +150,12 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - `Servicos_candidatos` agrupa por `SERVICE_KEY_FIELDS`: só os campos fiscais da aba Serviços (código, código municipal, NBS, município, retenção, país e comércio exterior). Descrição e obra ficam fora, porque no acervo real (12/2026) mudam a cada nota e separavam o mesmo código em dezenas de grupos. A descrição sugerida é a mais frequente (comparada por `normalize_description`: sem acento, números, datas e meses viram `#`), com as 3 mais frequentes em `descricoes_frequentes`; a obra só vai para o serviço quando é a mesma em todas as notas (`qtd_obras`). Notas antigas sem NBS formam um grupo à parte do mesmo código com NBS: a junção fica para a análise. Os textos saem no formato que os parsers do `invoices.py` aceitam.
   - Comércio exterior: o código do XML é convertido para o texto das listas do `invoices.py` (`option_text`, sem zeros à esquerda); sem correspondência, sai o código com `(?)`. Conferido no acervo real. A moeda é número ISO 4217 ou código do Banco Central (`CENTRAL_BANK_CURRENCIES`, ex.: `220` = USD, visto também no leiaute 1.01); código BC desconhecido sai com `(código BC?)`.
   - Regime tributário (aba Empresas e Notas): do `prest/regTrib` das notas emitidas. `opSimpNac` vira `regime_tributario` (`TAX_REGIMES`: 1 `Lucro Presumido ou Real`, porque o XML não separa os dois; 2 `MEI`; 3 `Simples Nacional`), `regApTribSN` fica como código em `regime_simples` (o da planilha do RPA) e por extenso em `regime_apuracao_sn`, e `regEspTrib` em `regime_especial` (0 = `Nenhum`). `atendida_pelo_rpa` é Sim só para `RPA_TAX_REGIMES` (hoje só o Simples Nacional). `regimes_no_periodo` mostra as mudanças na ordem das competências (ex.: saiu do Simples).
+  - Ajuda para preencher o `empresas.xlsx`:
+    - `validate_service` passa cada candidato pelos `PARSERS` do `invoices.py` (coluna `validacao`).
+    - `Registry` lê a planilha de empresas atual **sem** a validação do `invoices.py` (uma linha com erro não pode impedir a comparação) e completa cada serviço com a empresa, célula a célula. Planilha sem a aba Serviços vira um serviço `(aba Empresas)`. `comparable` normaliza os dois lados com os mesmos parsers (`170601` = `17.06.01`, Brasil = vazio no país). O serviço cadastrado é achado pelo código municipal (ou nacional) e pelo país: o mesmo código prestado em outro país é `serviço novo`. NBS vazio no candidato não é diferença (notas antigas).
+    - `certificate_status` abre os `.pfx` do mapa (como o `check_certificates.py`) para CNPJ e validade.
+    - `advise_services` preenche `sugestao_juntar` e `descricao_onde`; `tomador_fixo` vem do `build_services`. `rate_warning` avisa quando a última nota é de antes do mês passado.
+    - Em `Empresas`, as primeiras colunas são `COMPANY_TEMPLATE_COLUMNS`, na ordem do modelo, para copiar direto.
   - A planilha (`analise-servicos*.xlsx`) tem dados de clientes e está no `.gitignore`.
 - `currencies.py`: sigla ISO 4217 → (número ISO 4217, nome no portal). Ver "Comércio exterior" em Particularidades do portal.
 - `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação com `config.environment()` (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.

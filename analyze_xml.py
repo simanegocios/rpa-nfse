@@ -13,7 +13,12 @@ empresa) e grava uma planilha com as abas:
 - Tomadores: recorrência de cada tomador por emissor;
 - Problemas: o que não pôde ser lido ou não fecha.
 
-Só lê: sem rede, sem navegador e sem certificado. O tipo de cada XML (NFS-e ou
+Para ajudar no preenchimento de empresas.xlsx, cada serviço candidato passa pelos
+parsers do invoices.py (validacao) e é comparado com a planilha de empresas atual
+(COMPANIES_PATH ou --empresas: mapeamento e diferencas), e cada empresa ganha a
+situação do certificado no mapa (CERTS_MAP_PATH ou --certificados).
+
+Só lê: sem rede e sem navegador; os .pfx do mapa são abertos só para ler CNPJ e validade. O tipo de cada XML (NFS-e ou
 evento) vem da raiz do próprio XML, não do nome da pasta. Os campos são lidos por
 nome de tag, porque a ordem muda entre os leiautes 1.01 e 1.02.
 
@@ -24,24 +29,29 @@ import argparse
 import re
 import sys
 import unicodedata
+import warnings
 import xml.etree.ElementTree as ElementTree
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-from countries import COUNTRIES
+from certificates import CertificateError, open_certificate, read_certificate_map
+from config import CERTS_MAP_PATH, COMPANIES_PATH
+from countries import BRAZIL, COUNTRIES
 from currencies import CURRENCIES
 from danfse_pdf import (
-    ISS_TAXATION, NS, SIMPLES, SIMPLES_REGIMES, SPECIAL_REGIMES, Node, decimal_or_none, format_nbs, format_service_code, municipality,
+    ISS_TAXATION, NS, SIMPLES, SIMPLES_REGIMES, SPECIAL_REGIMES, Node, decimal_or_none, format_nbs, format_phone,
+    format_service_code, municipality,
 )
 from invoices import (
-    FOREIGN_TRADE_COLUMNS, ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, PARTY_LINKS, PROVIDER_SUPPORT,
+    COMPANIES_SHEET_NAME, EXPLICIT_EMPTY, PARSERS, SERVICES_SHEET_NAME, normalize_text, parse_cnpj, parse_iss_rate,
+    parse_percent, FOREIGN_TRADE_COLUMNS, ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, PARTY_LINKS, PROVIDER_SUPPORT,
     SERVICE_COUNTRY_COLUMN, SERVICE_KEY_COLUMN, SERVICE_MODES, TAKER_SUPPORT, TEMPORARY_GOODS,
     WORK_SITE_COLUMNS,
 )
@@ -85,6 +95,12 @@ SERVICE_COLUMNS = (
     *(column for column in FOREIGN_TRADE_COLUMNS if column != "valor_moeda_estrangeira"),
     *WORK_SITE_COLUMNS,
 )
+# Ajuda para decidir: conferência pelos parsers do invoices.py, comparação com a planilha
+# de empresas atual (COMPANIES_PATH) e sugestões de junção, de tomador e de descrição
+ADVICE_COLUMNS = (
+    "validacao", "mapeamento", "servico_cadastrado", "diferencas", "sugestao_juntar", "descricao_onde",
+    "tomador_fixo",
+)
 METRIC_COLUMNS = (
     "qtd_notas", "primeira_competencia", "ultima_competencia", "valor_min", "valor_medio", "valor_max",
     "qtd_tomadores", "qtd_descricoes", "descricoes_frequentes", "qtd_obras", "aliquotas_iss_retido",
@@ -112,10 +128,15 @@ NOTE_COLUMNS = (
     "tributacao_issqn", "iss_retido", *ISS_WITHHOLDING_COLUMNS, "aliquota_simples",
     *FOREIGN_TRADE_COLUMNS, *WORK_SITE_COLUMNS, "substitui_chave", "evento_motivo",
 )
+# As primeiras são as da aba Empresas de empresas.xlsx, na mesma ordem, para copiar direto
+COMPANY_TEMPLATE_COLUMNS = (
+    "cnpj_emissor", "razao_social", "contato", "regime_tributario", "regime_simples", "info_ibs_cbs",
+    "aliquota_simples", "aliquota_iss_retido",
+)
 COMPANY_COLUMNS = (
-    "empresa_pasta", "cnpj_emissor", "razao_social", "regime_tributario", "atendida_pelo_rpa",
-    "opcao_simples", "regime_simples", "regime_apuracao_sn", "regime_especial", "regimes_no_periodo",
-    "aliquota_simples",
+    *COMPANY_TEMPLATE_COLUMNS, "empresa_pasta", "atendida_pelo_rpa", "certificado", "certificado_validade",
+    "mapeamento", "diferencas", "servicos_cadastrados_sem_notas", "aviso_aliquota",
+    "opcao_simples", "regime_apuracao_sn", "regime_especial", "regimes_no_periodo",
     "aliquotas_simples_no_periodo", "aliquota_iss_retido", "qtd_notas_ativas", "qtd_canceladas",
     "qtd_substituidas", "qtd_recebidas", "qtd_outras", "qtd_servicos_candidatos", "primeira_competencia", "ultima_competencia",
 )
@@ -125,10 +146,23 @@ TAKER_COLUMNS = (
 )
 PROBLEM_COLUMNS = ("arquivo", "problema")
 
-DATE_COLUMNS = {"data_competencia", "primeira_competencia", "ultima_competencia"}
+DATE_COLUMNS = {"data_competencia", "primeira_competencia", "ultima_competencia", "certificado_validade"}
 MONEY_COLUMNS = {"valor", "valor_min", "valor_medio", "valor_max", "valor_total", "valor_moeda_estrangeira"}
 PERCENT_COLUMNS = {"aliquota_simples", "aliquota_iss_retido"}
 COLUMN_WIDTH_LIMIT = 60
+
+# Campos comparados entre o serviço candidato e o cadastrado (o cadastrado já com o que
+# herda da aba Empresas, célula a célula, como o invoices.py faz)
+COMPARED_FIELDS = (
+    "codigo_tributacao_nacional", "codigo_complementar_municipal", "codigo_nbs", "municipio_prestacao",
+    "iss_retido", "iss_retido_por", SERVICE_COUNTRY_COLUMN,
+    *(column for column in FOREIGN_TRADE_COLUMNS if column != "valor_moeda_estrangeira"),
+)
+FOREIGN_TRADE_REQUIRED = tuple(column for column in FOREIGN_TRADE_COLUMNS if column != "valor_moeda_estrangeira")
+REQUIRED_SERVICE_FIELDS = ("codigo_tributacao_nacional", "codigo_complementar_municipal", "descricao_do_servico",
+                           "iss_retido")
+CERTIFICATE_WARNING_DAYS = 30
+EMPRESAS_TAB = "(aba Empresas)"  # serviço de planilha antiga, sem a aba Serviços
 
 
 def normalize_description(text: str) -> str:
@@ -235,6 +269,9 @@ def read_note(inf: Node, layout: str, path: Path, company_folder: str) -> Note:
         "pasta_origem": path.parent.name,
         "cnpj_emissor": dps.text("prest/CNPJ") or inf.text("emit/CNPJ") or dps.text("prest/CPF"),
         "razao_social": inf.text("emit/xNome"),
+        # Só o leiaute 1.01 traz; às vezes é o contato da contabilidade, não o da empresa
+        "contato": " | ".join(part for part in (format_phone(inf.text("emit/fone") or dps.text("prest/fone")),
+                                                 inf.text("emit/email") or dps.text("prest/email")) if part),
         # regApTribSN é o código que a coluna regime_simples da planilha do RPA usa
         "regime_simples": dps.text("prest/regTrib/regApTribSN"),
         "regime_tributario": TAX_REGIMES.get(dps.text("prest/regTrib/opSimpNac"), dps.text("prest/regTrib/opSimpNac")),
@@ -452,6 +489,12 @@ def build_services(active: list[Note]) -> list[dict[str, object]]:
             "desc_nbs": latest["desc_nbs"],
             "exemplos": ", ".join(note["numero_nfse"] for note in group[-5:]),
         })
+        # Um tomador só em várias notas: candidato a ir para o serviço (a aba Serviços
+        # aceita o tomador), para a nota não precisar repeti-lo
+        takers = {(note["documento_tomador"], note["nome_tomador"]) for note in group}
+        if len(group) > 1 and len(takers) == 1:
+            document, name = next(iter(takers))
+            row["tomador_fixo"] = f"{document or '-'} - {name}"
         rows.append(row)
     rows.sort(key=lambda row: (row["razao_social"], -row["qtd_notas"]))
     return rows
@@ -493,9 +536,13 @@ def build_companies(notes: list[Note], cnpjs: dict[str, str],
                 regimes.append((note["data_competencia"], regime))
         withheld = [note for note in reference if note["aliquota_iss_retido"] is not None]
         dates = [note["data_competencia"] for note in reference if note["data_competencia"]]
+        contacts = [note["contato"] for note in reference if note["contato"]]
         rows.append({
             "cnpj_emissor": cnpj,
             "razao_social": latest["razao_social"],
+            "contato": contacts[-1] if contacts else "",
+            "info_ibs_cbs": latest["info_ibs_cbs"],
+            "aviso_aliquota": rate_warning(latest),
             "empresa_pasta": folder,
             "regime_tributario": latest["regime_tributario"],
             "atendida_pelo_rpa": "Sim" if latest["regime_tributario"] in RPA_TAX_REGIMES else "Não",
@@ -522,6 +569,19 @@ def build_companies(notes: list[Note], cnpjs: dict[str, str],
     return rows
 
 
+def rate_warning(latest: Note) -> str:
+    # A alíquota do Simples muda todo mês (RBT12): a de uma nota de antes do mês passado
+    # provavelmente não vale mais
+    competence, rate = latest["data_competencia"], latest["aliquota_simples"]
+    if rate is None or competence is None:
+        return ""
+    today = date.today()
+    previous_month = date(today.year - (today.month == 1), (today.month - 2) % 12 + 1, 1)
+    if competence < previous_month:
+        return f"última nota de {competence:%m/%Y}: confira a alíquota do mês (RBT12)"
+    return ""
+
+
 def build_takers(active: list[Note]) -> list[dict[str, object]]:
     groups: dict[tuple[str, str], list[Note]] = defaultdict(list)
     for note in active:
@@ -546,6 +606,235 @@ def build_takers(active: list[Note]) -> list[dict[str, object]]:
         })
     rows.sort(key=lambda row: (row["razao_social"], -row["qtd_notas"]))
     return rows
+
+
+# ---------------------------------------------------------------- ajuda para o preenchimento
+
+
+def is_blank(value: object) -> bool:
+    return value is None or (isinstance(value, str) and value.strip() in ("", EXPLICIT_EMPTY))
+
+
+def comparable(column: str, value: object) -> object:
+    # Valor normalizado pelos mesmos parsers do invoices.py, para "170601" = "17.06.01",
+    # "nao" = "Não" e "US" = "Estados Unidos". Valor que o parser recusa fica como texto
+    # normalizado: a diferença aparece, e o erro sai na coluna validacao
+    if is_blank(value):
+        return ""
+    if column in ("aliquota_simples", "aliquota_iss_retido"):
+        try:
+            number = parse_percent(value) if isinstance(value, str) else Decimal(str(value))
+        except (ValueError, ArithmeticError):
+            return normalize_text(str(value))
+        # Célula com formato de % guarda a fração (0,0839)
+        return (number * 100 if number < 1 else number).quantize(Decimal("0.01"))
+    if column == "regime_simples" and isinstance(value, float) and value.is_integer():
+        value = int(value)
+    parser = PARSERS.get(column)
+    try:
+        parsed = parser(value) if parser else value
+    except (ValueError, TypeError):
+        parsed = value
+    if isinstance(parsed, bool):
+        return "sim" if parsed else "nao"
+    if isinstance(parsed, tuple):  # município: (cidade, UF)
+        parsed = "/".join(parsed)
+    if column == SERVICE_COUNTRY_COLUMN and parsed == BRAZIL:
+        return ""  # Brasil é o padrão: vazio e "Brasil" são a mesma coisa
+    return normalize_text(str(parsed))
+
+
+def code_key(row: dict[str, object]) -> str:
+    # O serviço é reconhecido pelo código municipal ou, sem ele, pelo nacional
+    return (comparable("codigo_complementar_municipal", row.get("codigo_complementar_municipal"))
+            or comparable("codigo_tributacao_nacional", row.get("codigo_tributacao_nacional")))
+
+
+def cnpj_key(value: object) -> str:
+    try:
+        return parse_cnpj(value)
+    except (ValueError, TypeError):
+        return re.sub(r"\W", "", str(value or "")).upper()
+
+
+@dataclass
+class Registry:
+    # A planilha de empresas atual, lida sem a validação do invoices.py: uma linha com
+    # erro não pode impedir a comparação (o erro aparece em diferencas)
+    path: Path
+    companies: dict[str, dict[str, object]]
+    services: dict[str, list[dict[str, object]]]  # serviço já completado pela empresa
+
+    @classmethod
+    def read(cls, path: Path) -> "Registry":
+        workbook = load_workbook(path, read_only=True, data_only=True)
+
+        def rows(name: str) -> list[dict[str, object]]:
+            if name not in workbook.sheetnames:
+                return []
+            values = workbook[name].iter_rows(values_only=True)
+            header = [str(cell).strip() if cell else "" for cell in next(values, ())]
+            return [dict(zip(header, row)) for row in values
+                    if any(not is_blank(cell) for cell in row) and not is_blank(dict(zip(header, row)).get("cnpj_emissor"))]
+
+        companies = {cnpj_key(row["cnpj_emissor"]): row for row in rows(COMPANIES_SHEET_NAME)}
+        services: dict[str, list[dict[str, object]]] = defaultdict(list)
+        for row in rows(SERVICES_SHEET_NAME):
+            cnpj = cnpj_key(row["cnpj_emissor"])
+            company = companies.get(cnpj, {})
+            merged = {column: row.get(column) if not is_blank(row.get(column)) else company.get(column)
+                      for column in (*COMPARED_FIELDS, "aliquota_iss_retido")}
+            merged[SERVICE_KEY_COLUMN] = row.get(SERVICE_KEY_COLUMN) or ""
+            services[cnpj].append(merged)
+        # Planilha antiga, sem a aba Serviços: o serviço mora na própria linha da empresa
+        for cnpj, company in companies.items():
+            if not services.get(cnpj) and not is_blank(company.get("codigo_tributacao_nacional")):
+                services[cnpj].append({**company, SERVICE_KEY_COLUMN: EMPRESAS_TAB})
+        workbook.close()
+        return cls(path, companies, services)
+
+
+def differences(candidate: dict[str, object], registered: dict[str, object]) -> list[str]:
+    result = []
+    foreign = comparable(SERVICE_COUNTRY_COLUMN, candidate.get(SERVICE_COUNTRY_COLUMN))
+    for column in COMPARED_FIELDS:
+        if column in FOREIGN_TRADE_REQUIRED and not foreign:
+            continue  # comércio exterior só conta com prestação no exterior
+        if column == "iss_retido_por" and comparable("iss_retido", candidate.get("iss_retido")) != "sim":
+            continue
+        if column == "codigo_nbs" and not candidate.get(column):
+            continue  # notas antigas, de quando o NBS não era exigido: não é divergência
+        mine, theirs = comparable(column, candidate.get(column)), comparable(column, registered.get(column))
+        if mine != theirs:
+            result.append(f"{column}: cadastro {registered.get(column) if not is_blank(registered.get(column)) else '(vazio)'}"
+                          f" ≠ notas {candidate.get(column) or '(vazio)'}")
+    return result
+
+
+def compare_service(row: dict[str, object], registry: Registry | None):
+    if registry is None:
+        return
+    cnpj = row["cnpj_emissor"]
+    if cnpj not in registry.companies and cnpj not in registry.services:
+        row["mapeamento"] = "empresa nova"
+        return
+    same_code = [service for service in registry.services.get(cnpj, []) if code_key(service) == code_key(row)]
+    # O mesmo código prestado em outro país (ex.: exportação) é outro serviço, e não uma
+    # divergência do serviço nacional
+    country = comparable(SERVICE_COUNTRY_COLUMN, row.get(SERVICE_COUNTRY_COLUMN))
+    matches = [service for service in same_code
+               if comparable(SERVICE_COUNTRY_COLUMN, service.get(SERVICE_COUNTRY_COLUMN)) == country]
+    if not matches:
+        row["mapeamento"] = "serviço novo"
+        if same_code:
+            row["diferencas"] = (f"mesmo código do serviço {same_code[0][SERVICE_KEY_COLUMN]}, "
+                                 f"mas com prestação em outro país")
+        return
+    best = min(matches, key=lambda service: len(differences(row, service)))
+    found = differences(row, best)
+    row["servico_cadastrado"] = best[SERVICE_KEY_COLUMN]
+    row["mapeamento"] = "diverge" if found else "cadastrado"
+    row["diferencas"] = "; ".join(found)
+
+
+def compare_company(row: dict[str, object], candidates: list[dict[str, object]], registry: Registry | None):
+    if registry is None or not row.get("cnpj_emissor"):
+        return
+    cnpj = row["cnpj_emissor"]
+    registered = registry.companies.get(cnpj)
+    if registered is None:
+        row["mapeamento"] = "nova"
+    else:
+        found = []
+        for column in ("regime_simples", "aliquota_simples", "info_ibs_cbs"):
+            mine, theirs = comparable(column, row.get(column)), comparable(column, registered.get(column))
+            if mine and mine != theirs:
+                found.append(f"{column}: cadastro {registered.get(column) if not is_blank(registered.get(column)) else '(vazio)'}"
+                             f" ≠ notas {row.get(column)}")
+        row["mapeamento"] = "diverge" if found else "cadastrada"
+        row["diferencas"] = "; ".join(found)
+    used = {code_key(candidate) for candidate in candidates if candidate["cnpj_emissor"] == cnpj}
+    unused = [str(service[SERVICE_KEY_COLUMN]) for service in registry.services.get(cnpj, [])
+              if code_key(service) not in used]
+    row["servicos_cadastrados_sem_notas"] = ", ".join(unused)
+
+
+def validate_service(row: dict[str, object]) -> str:
+    # Passa a linha pelos parsers do invoices.py, como se ela já estivesse na aba Serviços
+    errors = []
+    foreign = comparable(SERVICE_COUNTRY_COLUMN, row.get(SERVICE_COUNTRY_COLUMN))
+    required = (*REQUIRED_SERVICE_FIELDS, *(FOREIGN_TRADE_REQUIRED if foreign else ("municipio_prestacao",)))
+    for column in SERVICE_COLUMNS:
+        value = row.get(column)
+        if value in (None, ""):
+            if column in required:
+                errors.append(f"{column}: vazio")
+            continue
+        if value == EXPLICIT_EMPTY:
+            continue  # "-" vale no código municipal e nas colunas opcionais
+        try:
+            if column == "aliquota_iss_retido":
+                parse_iss_rate(str(value).replace(".", ","))
+            elif column in PARSERS:
+                PARSERS[column](value)
+        except ValueError as error:
+            errors.append(f"{column}: {error}")
+    return "ok" if not errors else "; ".join(errors)
+
+
+def advise_services(rows: list[dict[str, object]]):
+    # Sugestões que dependem dos outros candidatos da empresa e das notas do grupo
+    by_code: dict[tuple[str, str], list[dict[str, object]]] = defaultdict(list)
+    for row in rows:
+        by_code[(row["cnpj_emissor"], code_key(row))].append(row)
+    for row in rows:
+        siblings = [other for other in by_code[(row["cnpj_emissor"], code_key(row))] if other is not row]
+        with_nbs = [other for other in siblings if other["codigo_nbs"]]
+        if siblings and not row["codigo_nbs"] and with_nbs:
+            best = max(with_nbs, key=lambda other: other["qtd_notas"])
+            row["sugestao_juntar"] = (f"notas sem NBS: junte com o candidato de NBS {best['codigo_nbs']} "
+                                      f"({best['qtd_notas']} notas)")
+        elif siblings:
+            fields = sorted({column for other in siblings for column in SERVICE_KEY_FIELDS
+                             if other[column] != row[column]})
+            row["sugestao_juntar"] = f"mesmo código em {len(siblings) + 1} candidatos; muda: {', '.join(fields)}"
+        if row["qtd_descricoes"] > 1:
+            row["descricao_onde"] = f"na nota (o texto muda: {row['qtd_descricoes']} variações)"
+        else:
+            row["descricao_onde"] = "no serviço (texto fixo)" if row["qtd_notas"] > 1 else "no serviço (1 nota só)"
+
+
+def certificate_status(cnpjs: list[str], map_path: Path) -> dict[str, tuple[str, date | None]]:
+    # Situação do certificado de cada empresa no mapa (abre o .pfx, como o
+    # check_certificates.py): sem certificado válido o RPA não emite
+    try:
+        entries, errors = read_certificate_map(map_path)
+    except CertificateError as error:
+        return {cnpj: (str(error), None) for cnpj in cnpjs}
+    now = datetime.now(timezone.utc)
+    result = {}
+    for cnpj in cnpjs:
+        if cnpj not in entries:
+            error = next((message for message in errors if cnpj_key(message.split(":", 1)[0]) == cnpj), "")
+            result[cnpj] = (f"erro no mapa: {error.split(':', 1)[1].strip()}" if error else "não cadastrado", None)
+            continue
+        path, passphrase = entries[cnpj]
+        try:
+            certificate = open_certificate(path, passphrase)
+        except ValueError as error:
+            result[cnpj] = (f"não abre: {error}", None)
+            continue
+        days = (certificate.not_after - now).days
+        if certificate.cnpj != cnpj:
+            status = f"o certificado é do CNPJ {certificate.cnpj}"
+        elif days < 0:
+            status = "vencido"
+        elif days < CERTIFICATE_WARNING_DAYS:
+            status = f"vence em {days} dias"
+        else:
+            status = "ok"
+        result[cnpj] = (status, certificate.not_after.date())
+    return result
 
 
 def write_sheet(workbook: Workbook, title: str, columns: tuple[str, ...], rows: list[dict[str, object]]):
@@ -589,6 +878,10 @@ def main():
     parser.add_argument("pasta", type=Path, help="pasta com os XMLs (uma subpasta por empresa)")
     parser.add_argument("--saida", type=Path, help=f"planilha gerada (padrão: <pasta>/{DEFAULT_OUTPUT_NAME})")
     parser.add_argument("--desde", type=parse_month, help="só notas com competência a partir deste mês (AAAA-MM)")
+    parser.add_argument("--empresas", type=Path, default=Path(COMPANIES_PATH) if COMPANIES_PATH else None,
+                        help="planilha de empresas atual, para comparar (padrão: COMPANIES_PATH do .env)")
+    parser.add_argument("--certificados", type=Path, default=CERTS_MAP_PATH,
+                        help="mapa de certificados (padrão: CERTS_MAP_PATH do .env)")
     args = parser.parse_args()
 
     root = args.pasta.resolve()
@@ -607,11 +900,32 @@ def main():
     emitted = [note for note in notes if note["direcao"] == EMITTED]
     active = [note for note in emitted if note["situacao"] == ACTIVE]
 
+    # Avisos de formato que não mudam o resultado: validações do Excel que o openpyxl não
+    # lê e .pfx em BER, que a cryptography ainda abre
+    warnings.filterwarnings("ignore", category=UserWarning, module=r"openpyxl\..*")
+    warnings.filterwarnings("ignore", message="PKCS#12 bundle could not be parsed as DER")
+    registry = None
+    if args.empresas and args.empresas.is_file():
+        registry = Registry.read(args.empresas)
+        print("Comparando com a planilha de empresas", args.empresas)
+    else:
+        print("Sem planilha de empresas para comparar (--empresas ou COMPANIES_PATH): colunas mapeamento vazias.")
+
     services = build_services(active)
+    for row in services:
+        row["validacao"] = validate_service(row)
+        compare_service(row, registry)
+    advise_services(services)
+    companies = build_companies(notes, cnpjs, services)
+    certificates = certificate_status([row["cnpj_emissor"] for row in companies], args.certificados)
+    for row in companies:
+        row["certificado"], row["certificado_validade"] = certificates[row["cnpj_emissor"]]
+        compare_company(row, services, registry)
+
     workbook = Workbook()
     workbook.remove(workbook.active)
-    write_sheet(workbook, "Servicos_candidatos", SERVICE_COLUMNS + METRIC_COLUMNS, services)
-    write_sheet(workbook, "Empresas", COMPANY_COLUMNS, build_companies(notes, cnpjs, services))
+    write_sheet(workbook, "Servicos_candidatos", SERVICE_COLUMNS + ADVICE_COLUMNS + METRIC_COLUMNS, services)
+    write_sheet(workbook, "Empresas", COMPANY_COLUMNS, companies)
     write_sheet(workbook, "Tomadores", TAKER_COLUMNS, build_takers(active))
     write_sheet(workbook, "Notas", NOTE_COLUMNS, [note.fields for note in notes])
     write_sheet(workbook, "Problemas", PROBLEM_COLUMNS,

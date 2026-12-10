@@ -39,6 +39,13 @@ usa rede, certificado nem navegador, e não depende do `AMBIENTE`.
 .venv\Scripts\python.exe analyze_xml.py "C:\caminho\xmls" --desde 2026-07
 ```
 
+Para comparar com outra planilha de empresas ou outro mapa de certificados (o
+padrão é o `COMPANIES_PATH` e o `CERTS_MAP_PATH` do `.env`):
+
+```powershell
+.venv\Scripts\python.exe analyze_xml.py "C:\caminho\xmls" --empresas solicitacoes\empresas.xlsx --certificados certificados\certificados.json
+```
+
 Abas da planilha:
 
 | Aba | O que tem |
@@ -62,6 +69,30 @@ alíquota do ISS retido também não, porque é da empresa e muda com o RBT12. A
 descrições são comparadas sem acento e com números, datas e meses trocados por `#`,
 e a mais usada vira a sugestão. Notas antigas sem NBS ficam num grupo separado do
 mesmo código com NBS: junte-os na análise.
+
+### Colunas que ajudam a preencher o `empresas.xlsx`
+
+Em `Servicos_candidatos`, logo depois das colunas da aba Serviços:
+
+| Coluna | O que diz |
+|---|---|
+| `validacao` | `ok` ou o erro que a linha daria colada na aba Serviços (mesmas regras do `invoices.py`). |
+| `mapeamento` | `empresa nova`, `serviço novo`, `cadastrado` ou `diverge`, comparando com a planilha de empresas atual pelo código municipal (ou nacional) e pelo país. |
+| `servico_cadastrado` / `diferencas` | O apelido do serviço cadastrado com o mesmo código e cada campo diferente (`cadastro X ≠ notas Y`). O cadastro é lido com a herança da aba Empresas. NBS vazio nas notas antigas não conta como diferença. |
+| `sugestao_juntar` | Candidatos com o mesmo código: as notas sem NBS e o candidato com NBS a juntar, ou o que muda entre eles. |
+| `descricao_onde` | Se a descrição pode ficar no serviço (texto fixo) ou deve ir na nota (o texto muda). |
+| `tomador_fixo` | Quando todas as notas do serviço têm o mesmo tomador: candidato a ir para o serviço. |
+
+Em `Empresas`, as primeiras colunas são as da aba Empresas do modelo (`cnpj_emissor`,
+`razao_social`, `contato`, `regime_tributario`, `regime_simples`, `info_ibs_cbs`,
+`aliquota_simples`, `aliquota_iss_retido`). Depois vêm:
+- `certificado` e `certificado_validade`: `ok`, `vence em N dias` (menos de 30), `vencido`, `não cadastrado` ou o erro do mapa;
+- `mapeamento` (`nova`, `cadastrada`, `diverge`) e `diferencas` (regime, alíquota do Simples, IBS/CBS);
+- `servicos_cadastrados_sem_notas`: serviços do cadastro sem nota no período analisado;
+- `aviso_aliquota`: a última nota é de antes do mês passado, e a alíquota do Simples (RBT12) provavelmente mudou.
+
+O `contato` vem do telefone e do e-mail do emitente nas notas do leiaute 1.01 e às
+vezes é o da contabilidade: confira antes de copiar.
 
 Notas canceladas ficam só na aba Notas: as de teste (ex.: R$ 1,00 canceladas)
 não viram serviço.
