@@ -8,3 +8,7 @@
 __pycache__
 
 /notas-emitidas/
+
+# Planilha do analyze_xml.py: tem dados de clientes
+analise-servicos*.xlsx
+~$analise-servicos*.xlsx

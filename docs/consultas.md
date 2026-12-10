@@ -21,6 +21,89 @@ e o relatório sairia todo como "não emitiu".
 .venv\Scripts\python.exe check_emissions.py --headful
 ```
 
+## `analyze_xml.py`: mapear os serviços a partir das notas já emitidas
+
+Lê uma pasta com os XMLs baixados do portal, com uma subpasta por empresa
+(`<RAZÃO SOCIAL>/<ano>/<mês>/Emitidas/*.xml` e `.../Eventos/*.xml`), e gera a
+planilha `analise-servicos.xlsx` dentro dessa pasta. Só lê arquivos locais: não
+usa rede, certificado nem navegador, e não depende do `AMBIENTE`.
+
+```powershell
+# Todas as empresas da pasta
+.venv\Scripts\python.exe analyze_xml.py "C:\caminho\xmls"
+
+# Uma empresa só, com outro nome de saída
+.venv\Scripts\python.exe analyze_xml.py "C:\caminho\xmls\LIKA SERVICOS ODONTOLOGICOS LTDA" --saida lika.xlsx
+
+# Só as notas com competência a partir de julho/2026
+.venv\Scripts\python.exe analyze_xml.py "C:\caminho\xmls" --desde 2026-07
+```
+
+Para comparar com outra planilha de empresas ou outro mapa de certificados (o
+padrão é o `COMPANIES_PATH` e o `CERTS_MAP_PATH` do `.env`):
+
+```powershell
+.venv\Scripts\python.exe analyze_xml.py "C:\caminho\xmls" --empresas solicitacoes\empresas.xlsx --certificados certificados\certificados.json
+```
+
+Abas da planilha:
+
+| Aba | O que tem |
+|---|---|
+| `Servicos_candidatos` | As notas **emitidas e ativas** agrupadas pelos campos fiscais do serviço (código, código municipal, NBS, retenção, local e comércio exterior). As primeiras colunas são as da aba Serviços de `empresas.xlsx`, já no formato aceito: a linha aprovada é copiada direto. A coluna `servico` (apelido) fica em branco para ser decidida na análise. Depois vêm as métricas: quantidade de notas, período, valores, tomadores, as descrições mais usadas e quantas obras diferentes. |
+| `Empresas` | Por pasta de empresa (inclusive as que só têm notas recebidas): o regime tributário (`Simples Nacional`, `MEI` ou `Lucro Presumido ou Real`), se o RPA atende a empresa hoje (`atendida_pelo_rpa`: só Simples Nacional), o regime de apuração, o regime especial, as mudanças de regime no período, a `aliquota_simples` da nota mais recente (e as mudanças no período), a última alíquota do ISS retido e quantas notas estão ativas, canceladas e substituídas. |
+| `Tomadores` | A recorrência de cada tomador por emissor (meses, valor total, se é sempre o mesmo serviço). |
+| `Notas` | Uma linha por XML, com a direção (`emitida`, `recebida` ou `outra`, quando a empresa é intermediária, por exemplo), a situação (`ativa`, `cancelada`, `substituída`, pelos XMLs de evento) e todos os campos. |
+| `Problemas` | XML que não abre, evento de nota fora da pasta, chave repetida, CNPJ diferente do resto da pasta, `cStat` diferente de 100. |
+
+O regime vem do `<regTrib>` do prestador nas notas emitidas: `opSimpNac` (1 não
+optante, 2 MEI, 3 ME/EPP), `regApTribSN` (a coluna `regime_simples` da planilha do
+RPA) e `regEspTrib`. O XML não separa Lucro Presumido de Lucro Real: os dois são
+"não optante". Empresas sem notas emitidas ficam sem regime.
+
+O acervo traz em cada empresa as notas emitidas (`Emitidas`), as recebidas
+(`Recebidas`) e outras (`Outros`). Só as emitidas viram serviço.
+
+Descrição, obra, valor e tomador não separam serviços, porque mudam a cada nota. A
+alíquota do ISS retido também não, porque é da empresa e muda com o RBT12. As
+descrições são comparadas sem acento e com números, datas e meses trocados por `#`,
+e a mais usada vira a sugestão. Notas antigas sem NBS ficam num grupo separado do
+mesmo código com NBS: junte-os na análise.
+
+### Colunas que ajudam a preencher o `empresas.xlsx`
+
+Em `Servicos_candidatos`, logo depois das colunas da aba Serviços:
+
+| Coluna | O que diz |
+|---|---|
+| `validacao` | `ok` ou o erro que a linha daria colada na aba Serviços (mesmas regras do `invoices.py`). |
+| `mapeamento` | `empresa nova`, `serviço novo`, `cadastrado` ou `diverge`, comparando com a planilha de empresas atual pelo código municipal (ou nacional) e pelo país. |
+| `servico_cadastrado` / `diferencas` | O apelido do serviço cadastrado com o mesmo código e cada campo diferente (`cadastro X ≠ notas Y`). O cadastro é lido com a herança da aba Empresas. NBS vazio nas notas antigas não conta como diferença. |
+| `sugestao_juntar` | Candidatos com o mesmo código: as notas sem NBS e o candidato com NBS a juntar, ou o que muda entre eles. |
+| `descricao_onde` | Se a descrição pode ficar no serviço (texto fixo) ou deve ir na nota (o texto muda). |
+| `tomador_fixo` | Quando todas as notas do serviço têm o mesmo tomador: candidato a ir para o serviço. |
+
+Em `Empresas`, as primeiras colunas são as da aba Empresas do modelo (`cnpj_emissor`,
+`razao_social`, `contato`, `regime_tributario`, `regime_simples`, `info_ibs_cbs`,
+`aliquota_simples`, `aliquota_iss_retido`). Depois vêm:
+- `certificado` e `certificado_validade`: `ok`, `vence em N dias` (menos de 30), `vencido`, `não cadastrado` ou o erro do mapa;
+- `mapeamento` (`nova`, `cadastrada`, `diverge`) e `diferencas` (regime, alíquota do Simples, IBS/CBS);
+- `servicos_cadastrados_sem_notas`: serviços do cadastro sem nota no período analisado;
+- `aviso_aliquota`: a última nota é de antes do mês passado, e a alíquota do Simples (RBT12) provavelmente mudou.
+
+A planilha de empresas é lida pelo nome das abas e das colunas: mudar linhas,
+a ordem das colunas ou acrescentar colunas não exige mudar o script. Sem a aba
+`Empresas` ou sem as colunas `cnpj_emissor`/`servico`, o script para com o erro.
+Faltando uma coluna comparada (código, NBS, município, ISS, alíquota, regime) ou
+com uma coluna que o RPA não lê (nome trocado, por exemplo), ele avisa no terminal
+e na aba `Problemas`.
+
+O `contato` vem do telefone e do e-mail do emitente nas notas do leiaute 1.01 e às
+vezes é o da contabilidade: confira antes de copiar.
+
+Notas canceladas ficam só na aba Notas: as de teste (ex.: R$ 1,00 canceladas)
+não viram serviço.
+
 ## Conferir uma nota específica
 
 Para ver o XML e o DANFSe de uma nota já emitida, sem abrir o portal:
