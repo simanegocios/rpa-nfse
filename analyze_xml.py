@@ -50,7 +50,7 @@ from danfse_pdf import (
     format_service_code, municipality,
 )
 from invoices import (
-    COMPANIES_SHEET_NAME, EXPLICIT_EMPTY, PARSERS, SERVICES_SHEET_NAME, normalize_text, parse_cnpj, parse_iss_rate,
+    COMPANIES_SHEET_NAME, EXPLICIT_EMPTY, LEVEL_COLUMNS, PARSERS, SERVICES_SHEET_NAME, normalize_text, parse_cnpj, parse_iss_rate,
     parse_percent, FOREIGN_TRADE_COLUMNS, ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, PARTY_LINKS, PROVIDER_SUPPORT,
     SERVICE_COUNTRY_COLUMN, SERVICE_KEY_COLUMN, SERVICE_MODES, TAKER_SUPPORT, TEMPORARY_GOODS,
     WORK_SITE_COLUMNS,
@@ -163,6 +163,15 @@ REQUIRED_SERVICE_FIELDS = ("codigo_tributacao_nacional", "codigo_complementar_mu
                            "iss_retido")
 CERTIFICATE_WARNING_DAYS = 30
 EMPRESAS_TAB = "(aba Empresas)"  # serviço de planilha antiga, sem a aba Serviços
+# Cabeçalho da planilha de empresas. Sem as colunas-chave a comparação não funciona (o
+# script para); sem as comparadas, todo serviço sairia "diverge" ou "novo" sem motivo
+# aparente (o script avisa). Coluna fora das conhecidas é avisada: pode ser um nome trocado
+REGISTRY_KEY_COLUMNS = {COMPANIES_SHEET_NAME: ("cnpj_emissor",),
+                        SERVICES_SHEET_NAME: ("cnpj_emissor", SERVICE_KEY_COLUMN)}
+REGISTRY_EXPECTED_COLUMNS = ("codigo_tributacao_nacional", "codigo_complementar_municipal", "codigo_nbs",
+                             "municipio_prestacao", "iss_retido", "aliquota_simples", "regime_simples")
+REGISTRY_KNOWN_COLUMNS = {"cnpj_emissor", SERVICE_KEY_COLUMN, "razao_social", "contato", "regime_tributario",
+                          *LEVEL_COLUMNS}
 
 
 def normalize_description(text: str) -> str:
@@ -660,20 +669,30 @@ def cnpj_key(value: object) -> str:
 @dataclass
 class Registry:
     # A planilha de empresas atual, lida sem a validação do invoices.py: uma linha com
-    # erro não pode impedir a comparação (o erro aparece em diferencas)
+    # erro não pode impedir a comparação (o erro aparece em diferencas). O cabeçalho é
+    # conferido (check_header): ele é o que liga a planilha ao script
     path: Path
     companies: dict[str, dict[str, object]]
     services: dict[str, list[dict[str, object]]]  # serviço já completado pela empresa
+    notices: list[str] = field(default_factory=list)
 
     @classmethod
     def read(cls, path: Path) -> "Registry":
         workbook = load_workbook(path, read_only=True, data_only=True)
+        if COMPANIES_SHEET_NAME not in workbook.sheetnames:
+            raise ValueError(f"{path}: a aba {COMPANIES_SHEET_NAME} não existe (abas: {', '.join(workbook.sheetnames)})")
+        headers: dict[str, list[str]] = {}
 
         def rows(name: str) -> list[dict[str, object]]:
             if name not in workbook.sheetnames:
                 return []
             values = workbook[name].iter_rows(values_only=True)
             header = [str(cell).strip() if cell else "" for cell in next(values, ())]
+            headers[name] = header
+            missing = [column for column in REGISTRY_KEY_COLUMNS[name] if column not in header]
+            if missing:
+                raise ValueError(f"{path} (aba {name}): faltam as colunas {', '.join(missing)} no cabeçalho; "
+                                 f"sem elas não dá para comparar (foram renomeadas?)")
             return [dict(zip(header, row)) for row in values
                     if any(not is_blank(cell) for cell in row) and not is_blank(dict(zip(header, row)).get("cnpj_emissor"))]
 
@@ -691,7 +710,23 @@ class Registry:
             if not services.get(cnpj) and not is_blank(company.get("codigo_tributacao_nacional")):
                 services[cnpj].append({**company, SERVICE_KEY_COLUMN: EMPRESAS_TAB})
         workbook.close()
-        return cls(path, companies, services)
+        return cls(path, companies, services, check_header(headers))
+
+
+def check_header(headers: dict[str, list[str]]) -> list[str]:
+    # Avisos sobre o cabeçalho que não impedem a comparação, mas mudam o resultado
+    notices = []
+    present = {column for header in headers.values() for column in header}
+    missing = [column for column in REGISTRY_EXPECTED_COLUMNS if column not in present]
+    if missing:
+        notices.append(f"faltam as colunas {', '.join(missing)} nas abas {' e '.join(headers)}: na comparação elas "
+                       f"contam como vazias no cadastro (foram renomeadas?)")
+    for name, header in headers.items():
+        unknown = [column for column in header if column and column not in REGISTRY_KNOWN_COLUMNS]
+        if unknown:
+            notices.append(f"aba {name}: colunas que o RPA não lê, ignoradas: {', '.join(unknown)} "
+                           f"(se for um nome trocado, o RPA também não vai ler a coluna)")
+    return notices
 
 
 def differences(candidate: dict[str, object], registered: dict[str, object]) -> list[str]:
@@ -906,8 +941,14 @@ def main():
     warnings.filterwarnings("ignore", message="PKCS#12 bundle could not be parsed as DER")
     registry = None
     if args.empresas and args.empresas.is_file():
-        registry = Registry.read(args.empresas)
+        try:
+            registry = Registry.read(args.empresas)
+        except ValueError as error:
+            sys.exit(f"Planilha de empresas: {error}")
         print("Comparando com a planilha de empresas", args.empresas)
+        for notice in registry.notices:
+            print("Aviso:", notice)
+            problems.append((str(args.empresas), notice))
     else:
         print("Sem planilha de empresas para comparar (--empresas ou COMPANIES_PATH): colunas mapeamento vazias.")
 

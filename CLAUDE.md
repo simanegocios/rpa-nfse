@@ -152,6 +152,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - Regime tributário (aba Empresas e Notas): do `prest/regTrib` das notas emitidas. `opSimpNac` vira `regime_tributario` (`TAX_REGIMES`: 1 `Lucro Presumido ou Real`, porque o XML não separa os dois; 2 `MEI`; 3 `Simples Nacional`), `regApTribSN` fica como código em `regime_simples` (o da planilha do RPA) e por extenso em `regime_apuracao_sn`, e `regEspTrib` em `regime_especial` (0 = `Nenhum`). `atendida_pelo_rpa` é Sim só para `RPA_TAX_REGIMES` (hoje só o Simples Nacional). `regimes_no_periodo` mostra as mudanças na ordem das competências (ex.: saiu do Simples).
   - Ajuda para preencher o `empresas.xlsx`:
     - `validate_service` passa cada candidato pelos `PARSERS` do `invoices.py` (coluna `validacao`).
+    - Cabeçalho da planilha de empresas: sem a aba Empresas ou sem as colunas-chave (`REGISTRY_KEY_COLUMNS`: `cnpj_emissor`; e `servico` em Serviços) o script para, porque tudo sairia "empresa nova". Sem as colunas comparadas (`REGISTRY_EXPECTED_COLUMNS`) ou com colunas que o RPA não lê (fora de `LEVEL_COLUMNS` e das informativas), avisa no terminal e na aba Problemas (`check_header`).
     - `Registry` lê a planilha de empresas atual **sem** a validação do `invoices.py` (uma linha com erro não pode impedir a comparação) e completa cada serviço com a empresa, célula a célula. Planilha sem a aba Serviços vira um serviço `(aba Empresas)`. `comparable` normaliza os dois lados com os mesmos parsers (`170601` = `17.06.01`, Brasil = vazio no país). O serviço cadastrado é achado pelo código municipal (ou nacional) e pelo país: o mesmo código prestado em outro país é `serviço novo`. NBS vazio no candidato não é diferença (notas antigas).
     - `certificate_status` abre os `.pfx` do mapa (como o `check_certificates.py`) para CNPJ e validade.
     - `advise_services` preenche `sugestao_juntar` e `descricao_onde`; `tomador_fixo` vem do `build_services`. `rate_warning` avisa quando a última nota é de antes do mês passado.
@@ -242,8 +243,9 @@ Cada lugar abaixo é uma decisão sobre a coluna. Confira todos:
    - a leitura no `parse_row` e o campo no `Invoice` (ou no dataclass do bloco).
 2. `build_templates.py`: a posição (`FIRST_COLUMNS`, `with_iss_columns`, `COMPANY_TEMPLATE_COLUMNS`, `SERVICE_TEMPLATE_COLUMNS`), `NUMBER_FORMATS` (o padrão é Texto), `COLUMN_WIDTHS`, `DROPDOWNS` ou `LONG_DROPDOWNS` e as linhas de exemplo. Depois, rode `build_templates.py` e versione os dois modelos.
 3. `main.py`: o preenchimento na etapa (`fill_*`), com o helper do tipo de componente.
-4. `emission_log.py`: só se a coluna fizer parte da identidade da nota. Coluna nova no registro vai em `COLUMNS`, `LATER_COLUMNS` e, se puder ficar vazia, `OPTIONAL_COLUMNS`.
-5. Este arquivo: a regra da coluna em `invoices.py` e, se houver, a particularidade do portal.
+4. `analyze_xml.py` (análise dos XMLs para mapear a aba Serviços): colunas dentro de um bloco já existente (`FOREIGN_TRADE_COLUMNS`, `WORK_SITE_COLUMNS`, `ISS_WITHHOLDING_COLUMNS`) entram sozinhas em `SERVICE_COLUMNS`, mas o valor precisa ser lido do XML no `read_note`. Coluna nova fora deles: acrescente em `SERVICE_COLUMNS` ou `COMPANY_TEMPLATE_COLUMNS` (cópias das listas do `build_templates.py`, na mesma ordem), no `read_note` e, se identifica o serviço, em `COMPARED_FIELDS`. Coluna renomeada: confira `REGISTRY_KEY_COLUMNS` e `REGISTRY_EXPECTED_COLUMNS`.
+5. `emission_log.py`: só se a coluna fizer parte da identidade da nota. Coluna nova no registro vai em `COLUMNS`, `LATER_COLUMNS` e, se puder ficar vazia, `OPTIONAL_COLUMNS`.
+6. Este arquivo: a regra da coluna em `invoices.py` e, se houver, a particularidade do portal.
 
 ## Certificados A1
 

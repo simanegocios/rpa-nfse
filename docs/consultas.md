@@ -91,6 +91,13 @@ Em `Empresas`, as primeiras colunas são as da aba Empresas do modelo (`cnpj_emi
 - `servicos_cadastrados_sem_notas`: serviços do cadastro sem nota no período analisado;
 - `aviso_aliquota`: a última nota é de antes do mês passado, e a alíquota do Simples (RBT12) provavelmente mudou.
 
+A planilha de empresas é lida pelo nome das abas e das colunas: mudar linhas,
+a ordem das colunas ou acrescentar colunas não exige mudar o script. Sem a aba
+`Empresas` ou sem as colunas `cnpj_emissor`/`servico`, o script para com o erro.
+Faltando uma coluna comparada (código, NBS, município, ISS, alíquota, regime) ou
+com uma coluna que o RPA não lê (nome trocado, por exemplo), ele avisa no terminal
+e na aba `Problemas`.
+
 O `contato` vem do telefone e do e-mail do emitente nas notas do leiaute 1.01 e às
 vezes é o da contabilidade: confira antes de copiar.
 
