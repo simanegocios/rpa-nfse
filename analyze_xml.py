@@ -52,6 +52,7 @@ from danfse_pdf import (
 from invoices import (
     COMPANIES_SHEET_NAME, EXPLICIT_EMPTY, LEVEL_COLUMNS, PARSERS, SERVICES_SHEET_NAME, normalize_text, parse_cnpj, parse_iss_rate,
     parse_percent, FOREIGN_TRADE_COLUMNS, ISS_WITHHELD_BY, ISS_WITHHOLDING_COLUMNS, PARTY_LINKS, PROVIDER_SUPPORT,
+    WITHHELD_BY_TAKER,
     SERVICE_COUNTRY_COLUMN, SERVICE_KEY_COLUMN, SERVICE_MODES, TAKER_SUPPORT, TEMPORARY_GOODS,
     WORK_SITE_COLUMNS,
 )
@@ -740,6 +741,8 @@ def differences(candidate: dict[str, object], registered: dict[str, object]) -> 
         if column == "codigo_nbs" and not candidate.get(column):
             continue  # notas antigas, de quando o NBS não era exigido: não é divergência
         mine, theirs = comparable(column, candidate.get(column)), comparable(column, registered.get(column))
+        if column == "iss_retido_por" and not theirs:
+            theirs = WITHHELD_BY_TAKER  # vazio vale Tomador, como no invoices.py
         if mine != theirs:
             result.append(f"{column}: cadastro {registered.get(column) if not is_blank(registered.get(column)) else '(vazio)'}"
                           f" ≠ notas {candidate.get(column) or '(vazio)'}")
