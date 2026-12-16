@@ -60,12 +60,13 @@ No fim aparece um resumo (`XML: N baixado(s)`, `DANFSe: N gerado(s)`). O script 
 com código 1 se algum download ou PDF falhar; as mensagens `FALHOU` dizem o motivo
 (ex.: `E2401 Chave de acesso não encontrada`).
 
-Chave com letras na produção (`E2406 A chave de acesso consultada deve conter 50
-números`): o portal da produção já gera chaves que terminam com letras, mas a API
-ainda não as aceita (12/2026). A nota existe; só o XML não sai pela API. Baixe o XML
-pelo portal (`open_portal.py`, "Baixar XML"), copie-o para `notas-emitidas/xml/producao/`
-e rode `download_xml.py --pdf` para gerar o DANFSe. Quando a API for atualizada, o
-`download_xml.py` volta a baixá-las sozinho.
+Erro `E2406 A chave de acesso consultada deve conter 50 números` numa chave com
+letras: o `.env` ainda aponta para a API antiga da produção. Troque a variável e rode
+o `download_xml.py --pdf` de novo, que ele baixa o que faltou:
+
+```
+NFSE_API_URL_PRODUCAO=https://sefin.nfse.gov.br/v2
+```
 
 ## `rename_danfse.py`: renomear PDFs antigos
 

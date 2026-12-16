@@ -38,8 +38,7 @@ XML_DIR = DANFSE_DIR / "xml" / ENVIRONMENT
 TIMEOUT_SECONDS = 30
 
 # Chave de acesso: 50 caracteres. Antes só dígitos; na versão 1.8.0.0 do portal ela
-# termina com letras maiúsculas. A API da homologação aceita assim; a da produção
-# (SefinNacional_1.6.0, 12/2026) ainda não (ver letter_key_hint)
+# termina com letras maiúsculas. Na produção, só a API v2 aceita assim (ver letter_key_hint)
 ACCESS_KEY_RE = re.compile(r"[0-9A-Z]{50}")
 # O CNPJ do emissor ocupa as posições 10 a 23 da chave
 KEY_CNPJ = slice(9, 23)
@@ -108,15 +107,14 @@ def error_message(status: int, raw: bytes) -> str:
 
 
 def letter_key_hint(access_key: str, status: int, raw: bytes) -> str:
-    # A produção passou a gerar chaves com letras no fim (portal 1.8.0.0, 12/2026) antes de
-    # a API ser atualizada: a SefinNacional_1.6.0 responde 400 E2406 ("deve conter 50
-    # números"). A falha é da API, não da nota: explica e diz como obter o XML
+    # Na produção, o endereço antigo da API (/SefinNacional, v1) responde 400 E2406 ("deve
+    # conter 50 números") a chave com letras; a v2 aceita os dois tipos (12/2026). O caso
+    # comum é um .env anterior à v2: diz qual variável conferir
     if status != 400 or access_key.isdigit() or b"E2406" not in raw:
         return ""
-    return (f". A API da SEFIN deste ambiente ({ENVIRONMENT}) ainda não aceita chave de acesso com letras, que o "
-            f"portal já gera: a nota existe, só não sai pela API. Baixe o XML pelo portal (open_portal.py, "
-            f"\"Baixar XML\"), copie-o para {XML_DIR} e rode download_xml.py --pdf para gerar o DANFSe; ou "
-            f"rode download_xml.py de novo quando a API for atualizada")
+    return (f". A API em {API_URL} não aceita chave de acesso com letras: a nota existe, só não sai por esse "
+            f"endereço. Confira NFSE_API_URL_{ENV_SUFFIX} no .env (o valor atual está no .env.example; na produção, "
+            f"é o da API v2) e rode download_xml.py --pdf de novo")
 
 
 def check_key(certificate: Certificate, access_key: str):
