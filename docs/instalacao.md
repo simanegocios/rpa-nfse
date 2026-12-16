@@ -32,7 +32,7 @@ Copie o `.env.example` para `.env` e ajuste. As variáveis principais:
 | `DANFSE_PORTAL` | `false` gera o DANFSe do XML; `true` baixa do portal, com captcha |
 | `DANFSE_DIR` | pasta de saída (padrão `./notas-emitidas`) |
 | `CERTS_MAP_PATH` | mapa CNPJ → certificado (padrão `./certificados/certificados.json`) |
-| `NFSE_API_URL_*` | URL da API da SEFIN Nacional, por ambiente (já vem no exemplo) |
+| `NFSE_API_URL_*` | URL da API da SEFIN Nacional, por ambiente (já vem no exemplo). Na produção é a v2, `https://sefin.nfse.gov.br/v2`: um `.env` antigo, com `/SefinNacional`, não baixa notas com letras na chave |
 
 O mapa de certificados segue o modelo `certificados/certificados.exemplo.json`.
 Os `.pfx`, o `.env` e as planilhas reais nunca vão para o Git.
