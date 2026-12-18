@@ -160,9 +160,13 @@ Para ver o que falta, sem ler o acervo e sem gravar nada:
 A lista mostra as fichas em rascunho, com status desconhecido, aprovadas sem nome ou
 data, com seções ainda "(a preencher)" ou com um nome de serviço que não existe na
 planilha. Uma ficha aprovada e sem pendência não aparece.
-- Dados pessoais: tomador pessoa física aparece só como contagem, e as descrições vêm
-  só das notas para PJ e só quando o texto se repete. Revise as fichas antes de
-  publicá-las: a razão social de MEI traz o CPF do titular.
+- Dados pessoais: só o tomador com CNPJ aparece pelo nome. Pessoa física, tomador não
+  informado e tomador no exterior aparecem só como contagem (o exterior, por país). As
+  descrições vêm só das notas para CNPJ, só quando o texto se repete e com os números
+  trocados por `#`. Revise as fichas antes de publicá-las: a razão social de MEI traz o
+  CPF do titular.
+- Ficha salva fora de UTF-8 (ANSI, por exemplo) vira aviso e não é lida nem alterada:
+  salve-a de novo como UTF-8.
 
 ## Conferir uma nota específica
 

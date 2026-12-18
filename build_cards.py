@@ -22,9 +22,11 @@ A ficha é achada pelo CNPJ no começo do nome do arquivo (<cnpj> - <apelido>.md
 mesmo que tenha sido renomeada à mão. O cliente de um e-mail é identificado fora da
 ficha (Acessórias), e o agente abre a ficha pelo CNPJ.
 
-Dados pessoais: tomador pessoa física aparece só como contagem, e as descrições vêm
-só das notas para PJ e só quando o texto se repete (um nome de paciente muda de uma
-nota para outra). Mesmo assim, revise as fichas antes de publicá-las.
+Dados pessoais: só o tomador com CNPJ aparece pelo nome. Pessoa física, tomador não
+informado e tomador no exterior (que pode ser pessoa física) entram só como contagem; o
+do exterior, por país. As descrições vêm só das notas para CNPJ, só quando o texto se
+repete (um nome de paciente muda de uma nota para outra) e com os números mascarados
+(#), porque o agrupamento ignora números. Mesmo assim, revise antes de publicar.
 
 Só lê arquivos locais: sem rede, sem certificado e sem navegador.
 """
@@ -39,8 +41,8 @@ from datetime import date
 from pathlib import Path
 
 from analyze_xml import (
-    ACTIVE, EMITTED, Note, Registry, apply_events, build_services, classify, company_cnpjs, compare_service,
-    normalize_description, parse_month, scan,
+    ACTIVE, EMITTED, NUMBER_PATTERN, Note, Registry, apply_events, build_services, classify, company_cnpjs,
+    compare_service, normalize_description, parse_month, scan,
 )
 from config import COMPANIES_PATH
 from danfse import clean_filename
@@ -101,9 +103,10 @@ def nickname(name: str) -> str:
     return " ".join(result) or "SEM NOME"
 
 
-def is_person(note: Note) -> bool:
-    document = str(note["documento_tomador"])
-    return note["localizacao_tomador"] == "Brasil" and len(document) == 11 and document.isdigit()
+def has_cnpj(note: Note) -> bool:
+    # Só o tomador com CNPJ aparece pelo nome. Pessoa física, tomador no exterior (que pode
+    # ser pessoa física, com NIF ou sem) e "não informado" ficam só na contagem
+    return note["localizacao_tomador"] == "Brasil" and len(str(note["documento_tomador"])) == 14
 
 
 # ---------------------------------------------------------------- dados das empresas
@@ -140,7 +143,7 @@ def gather(registry: Registry, active: list[Note], folder_cnpjs: dict[str, str])
         target.name = target.name or next((str(note["razao_social"]) for note, _ in target.notes), "")
         used = Counter(service for _, service in target.notes)
         for service in target.services:
-            if not used[service[SERVICE_KEY_COLUMN]]:
+            if not used[str(service[SERVICE_KEY_COLUMN])]:
                 target.pending.append(f"serviço **{service[SERVICE_KEY_COLUMN]}** sem notas no período")
     return companies
 
@@ -182,20 +185,20 @@ def render_history(target: Company, today: date, name_warnings: list[str]) -> st
     lines += ["### Tomadores PJ → serviço usado", ""]
     takers: dict[str, list[tuple[Note, str]]] = defaultdict(list)
     people = 0
+    abroad: dict[str, Counter] = defaultdict(Counter)  # país -> serviços, sem o nome do tomador
     for note, service in target.notes:
-        if is_person(note):
-            people += 1
+        if has_cnpj(note):
+            takers[str(note["documento_tomador"])].append((note, service))
+        elif note["localizacao_tomador"] == "Exterior":
+            abroad[str(note["pais_tomador"]) or "país não informado"][service or "sem serviço cadastrado"] += 1
         else:
-            takers[str(note["documento_tomador"]) or str(note["nome_tomador"])].append((note, service))
+            people += 1
     if takers:
         lines += ["| Tomador | Documento | Serviço (notas) | Última |", "|---|---|---|---|"]
         ranked = sorted(takers.values(), key=lambda group: -len(group))
         for group in ranked[:MAX_TAKERS]:
             latest = max(group, key=lambda item: item[0]["data_competencia"] or date.min)[0]
-            document = str(latest["documento_tomador"])
-            label = format_cnpj(document) if len(document) == 14 else (document or "-")
-            if latest["localizacao_tomador"] == "Exterior":
-                label = f"exterior ({cell(latest['pais_tomador'])})"
+            label = format_cnpj(str(latest["documento_tomador"]))
             used = Counter(service or "sem serviço cadastrado" for _, service in group)
             lines.append(f"| {cell(latest['nome_tomador'])} | {label} | "
                          f"{', '.join(f'{name} ({count})' for name, count in used.most_common())} | "
@@ -204,8 +207,11 @@ def render_history(target: Company, today: date, name_warnings: list[str]) -> st
             lines.append(f"\nE mais {len(ranked) - MAX_TAKERS} tomadores PJ com menos notas.")
     else:
         lines.append("Nenhum tomador PJ no período.")
+    for country, used in sorted(abroad.items()):
+        lines.append(f"\nTomadores no exterior ({cell(country)}): "
+                     f"{', '.join(f'{name} ({count})' for name, count in used.most_common())}; nomes omitidos de propósito.")
     if people:
-        lines.append(f"\nPessoas físicas: {people} notas (nomes e CPFs omitidos de propósito).")
+        lines.append(f"\nPessoas físicas ou tomador não informado: {people} notas (nomes e documentos omitidos de propósito).")
     lines.append("")
 
     lines += ["### Descrições que se repetem (notas para PJ)", ""]
@@ -214,14 +220,16 @@ def render_history(target: Company, today: date, name_warnings: list[str]) -> st
         texts = Counter()
         originals = {}
         for note in notes:
-            if not is_person(note) and note["descricao_do_servico"]:
+            if has_cnpj(note) and note["descricao_do_servico"]:
                 key = normalize_description(str(note["descricao_do_servico"]))
                 texts[key] += 1
                 originals[key] = str(note["descricao_do_servico"])
         repeated = [(key, count) for key, count in texts.most_common(FREQUENT_DESCRIPTIONS) if count > 1]
         for key, count in repeated:
             described = True
-            text = " ".join(originals[key].split())
+            # Os números saem mascarados: o agrupamento ignora números, então duas notas que
+            # só diferem num CPF, matrícula ou prontuário contam como "repetidas"
+            text = NUMBER_PATTERN.sub("#", " ".join(originals[key].split()))
             if len(text) > DESCRIPTION_LIMIT:
                 text = text[:DESCRIPTION_LIMIT].rstrip() + "..."
             lines.append(f"- **{service or 'sem serviço cadastrado'}** ({count}x): \"{text}\"")
@@ -313,10 +321,21 @@ class CardText:
         path.write_bytes((b"\xef\xbb\xbf" if self.bom else b"") + data)
 
 
+def read_card(path: Path, notices: list[str]) -> CardText | None:
+    # Uma ficha gravada fora de UTF-8 (ex.: ANSI por outro editor) vira aviso e fica como
+    # está, sem derrubar a execução das outras
+    try:
+        return CardText.read(path)
+    except UnicodeDecodeError:
+        notices.append(f"{path.name}: não está em UTF-8 (salve como UTF-8 no editor); não foi lida nem alterada")
+        return None
+
+
 def find_cards(folder: Path) -> tuple[dict[str, Path], list[str]]:
     cards: dict[str, list[Path]] = defaultdict(list)
     for path in folder.glob("*.md"):
-        match = re.match(r"([0-9A-Za-z]{14})(?:\s|-|\.md$)", path.name)
+        # CNPJ (14, alfanumérico desde 07/2026) ou CPF (11) do emissor no começo do nome
+        match = re.match(r"([0-9A-Za-z]{14}|[0-9]{11})(?=\s|-|\.md$)", path.name)
         if match:
             cards[match.group(1).upper()].append(path)
     duplicated = [f"{cnpj}: mais de uma ficha ({', '.join(path.name for path in paths)}); nenhuma foi alterada"
@@ -383,10 +402,13 @@ def list_pending(folder: Path, registry: Registry | None) -> int:
     cards, duplicated = find_cards(folder)
     if not cards and not duplicated:
         sys.exit(f"Nenhuma ficha em {folder.resolve()}")
-    approved, pending = 0, []
+    approved, pending, notices = 0, [], list(duplicated)
     for cnpj, path in sorted(cards.items(), key=lambda item: item[1].name):
         services = registry.services.get(cnpj, []) if registry else None
-        status, issues = review_card(CardText.read(path).text, services)
+        card = read_card(path, notices)
+        if card is None:
+            continue
+        status, issues = review_card(card.text, services)
         if status == STATUS_APPROVED and not issues:
             approved += 1
         else:
@@ -396,7 +418,7 @@ def list_pending(folder: Path, registry: Registry | None) -> int:
         print(f"\n{name} [{status}]")
         for issue in issues:
             print("  -", issue)
-    for notice in duplicated:
+    for notice in notices:
         print("Aviso:", notice)
     return len(pending)
 
@@ -488,10 +510,16 @@ def main():
         path = cards.get(cnpj)
         if path is None:
             path = args.saida / f"{cnpj} - {nickname(target.name)}.md"
+            if path.exists():
+                # Nunca grava por cima: um arquivo com esse nome que find_cards não reconheceu
+                notices.append(f"{path.name}: já existe e não foi reconhecido como ficha; não foi alterado")
+                continue
             path.write_text(new_card(target, today, render_history(target, today, [])), encoding="utf-8", newline="\n")
             created.append(path.name)
             continue
-        card = CardText.read(path)
+        card = read_card(path, notices)
+        if card is None:
+            continue
         name_warnings = check_manual_names(card.text, target)
         notices += [f"{path.name}: {warning}" for warning in name_warnings]
         if refresh is not None and (not refresh or cnpj in refresh):
@@ -516,7 +544,8 @@ def main():
     for notice in notices:
         print("Aviso:", notice)
     cards, _ = find_cards(args.saida)
-    drafts = sum(review_card(CardText.read(path).text, None)[0] != STATUS_APPROVED for path in cards.values())
+    texts = [card.text for card in (read_card(path, []) for path in cards.values()) if card]
+    drafts = sum(review_card(text, None)[0] != STATUS_APPROVED for text in texts)
     if drafts:
         print(f"{drafts} fichas ainda não aprovadas pela equipe fiscal: veja com --pendentes.")
 
