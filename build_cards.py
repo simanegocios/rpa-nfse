@@ -10,7 +10,13 @@ analista. Por isso o script:
 - com --atualizar-historico, refaz só o trecho entre os marcadores do "Retrato do
   histórico" e mantém o resto do arquivo igual, byte a byte;
 - confere, em todas as fichas, se os nomes em negrito de "Qual serviço usar" existem
-  na coluna servico da planilha (só avisa).
+  na coluna servico da planilha (só avisa);
+- com --pendentes, só lista as fichas que ainda não estão aprovadas pela equipe fiscal
+  ou que têm seções "(a preencher)", sem ler o acervo nem gravar nada.
+
+A aprovação é um ato de pessoa: no frontmatter, status: aprovada, aprovada_por e
+aprovada_em (AAAA-MM-DD), mais uma linha no "Histórico de alterações". Ficha nova nasce
+como rascunho, e ficha sem status (criada antes do campo) vale rascunho.
 
 A ficha é achada pelo CNPJ no começo do nome do arquivo (<cnpj> - <apelido>.md),
 mesmo que tenha sido renomeada à mão. O cliente de um e-mail é identificado fora da
@@ -47,6 +53,7 @@ END_MARKER = "<!-- historico:fim -->"
 CHANGELOG_HEADING = "## Histórico de alterações"
 CHOICE_HEADING = "## Qual serviço usar"
 TO_FILL = "(a preencher)"
+STATUS_DRAFT, STATUS_APPROVED = "rascunho", "aprovada"
 MAX_TAKERS = 25
 FREQUENT_DESCRIPTIONS = 3
 DESCRIPTION_LIMIT = 200
@@ -241,6 +248,9 @@ def new_card(target: Company, today: date, history: str) -> str:
         f'cnpj: "{target.cnpj}"',
         f'razao_social: "{target.name.replace(chr(34), "")}"',
         f"criada_em: {today.isoformat()}",
+        f"status: {STATUS_DRAFT}",
+        'aprovada_por: ""',
+        'aprovada_em: ""',
         "---",
         "",
         f"# {target.name}",
@@ -248,7 +258,9 @@ def new_card(target: Company, today: date, history: str) -> str:
         f"CNPJ {format_cnpj(target.cnpj) if len(target.cnpj) == 14 else target.cnpj}",
         "",
         "> Edite fora do trecho \"Retrato do histórico\": ele pode ser refeito pelo gerador "
-        "(`build_cards.py --atualizar-historico`). Registre cada mudança em \"Histórico de alterações\".",
+        "(`build_cards.py --atualizar-historico`). Registre cada mudança em \"Histórico de alterações\". "
+        f"Depois da revisão pela equipe fiscal, troque no topo `status: {STATUS_DRAFT}` por "
+        f"`status: {STATUS_APPROVED}` e preencha `aprovada_por` e `aprovada_em` (AAAA-MM-DD).",
         "",
         CHOICE_HEADING,
         "",
@@ -326,6 +338,69 @@ def check_manual_names(text: str, target: Company) -> list[str]:
             for name in names if normalize_text(name) not in known]
 
 
+def frontmatter(text: str) -> dict[str, str]:
+    # Só o necessário do YAML: linhas "chave: valor" entre os dois "---" do topo
+    match = re.match(r"---\n(.*?)\n---\n", text, re.DOTALL)
+    fields = {}
+    for line in (match.group(1).splitlines() if match else []):
+        key, sep, value = line.partition(":")
+        if sep:
+            fields[key.strip()] = value.strip().strip('"').strip("'")
+    return fields
+
+
+def review_card(text: str, services: list[dict[str, object]] | None) -> tuple[str, list[str]]:
+    # Situação da ficha (rascunho ou aprovada) e o que falta para ela valer sem ressalva
+    fields = frontmatter(text)
+    status = fields.get("status", "").casefold()
+    issues = []
+    if not status:
+        status = STATUS_DRAFT
+        issues.append(f"sem o campo status no topo: vale {STATUS_DRAFT}")
+    elif status not in (STATUS_DRAFT, STATUS_APPROVED):
+        issues.append(f"status {fields['status']!r} desconhecido (use {STATUS_DRAFT} ou {STATUS_APPROVED})")
+    if status == STATUS_APPROVED:
+        if not fields.get("aprovada_por"):
+            issues.append("aprovada sem aprovada_por")
+        try:
+            date.fromisoformat(fields.get("aprovada_em", ""))
+        except ValueError:
+            issues.append("aprovada sem aprovada_em válida (AAAA-MM-DD)")
+    # Seções escritas por pessoas que ainda têm "(a preencher)"; o retrato do histórico não conta
+    start, end = text.find(START_MARKER), text.find(END_MARKER)
+    manual = text[:start] + text[end + len(END_MARKER):] if 0 <= start < end else text
+    to_fill = [heading.removeprefix("## ").strip()
+               for heading, body in re.findall(r"^(## .+?)\s*$(.*?)(?=^## |\Z)", manual, re.MULTILINE | re.DOTALL)
+               if TO_FILL in body]
+    if to_fill:
+        issues.append(f"{TO_FILL} em: {', '.join(to_fill)}")
+    if services is not None:
+        issues += check_manual_names(text, Company("", "", services))
+    return status, issues
+
+
+def list_pending(folder: Path, registry: Registry | None) -> int:
+    cards, duplicated = find_cards(folder)
+    if not cards and not duplicated:
+        sys.exit(f"Nenhuma ficha em {folder.resolve()}")
+    approved, pending = 0, []
+    for cnpj, path in sorted(cards.items(), key=lambda item: item[1].name):
+        services = registry.services.get(cnpj, []) if registry else None
+        status, issues = review_card(CardText.read(path).text, services)
+        if status == STATUS_APPROVED and not issues:
+            approved += 1
+        else:
+            pending.append((path.name, status, issues))
+    print(f"Fichas em {folder.resolve()}: {approved} aprovadas sem pendência, {len(pending)} pendentes.")
+    for name, status, issues in pending:
+        print(f"\n{name} [{status}]")
+        for issue in issues:
+            print("  -", issue)
+    for notice in duplicated:
+        print("Aviso:", notice)
+    return len(pending)
+
+
 def refresh_history(card: CardText, history: str, line: str) -> bool:
     start = card.text.find(START_MARKER)
     end = card.text.find(END_MARKER, start)
@@ -346,15 +421,33 @@ def refresh_history(card: CardText, history: str, line: str) -> bool:
 
 def main():
     parser = argparse.ArgumentParser(description="Fichas de serviço por cliente, a partir do acervo de XMLs.")
-    parser.add_argument("pasta", type=Path, help="acervo de XMLs (uma subpasta por empresa)")
+    parser.add_argument("pasta", type=Path, nargs="?", help="acervo de XMLs (uma subpasta por empresa)")
     parser.add_argument("--saida", type=Path, default=DEFAULT_OUTPUT, help=f"pasta das fichas (padrão: {DEFAULT_OUTPUT})")
     parser.add_argument("--empresas", type=Path, default=Path(COMPANIES_PATH) if COMPANIES_PATH else None,
                         help="planilha de empresas (padrão: COMPANIES_PATH do .env)")
     parser.add_argument("--desde", type=parse_month, help="só notas com competência a partir deste mês (AAAA-MM)")
     parser.add_argument("--atualizar-historico", nargs="*", metavar="CNPJ",
                         help="refaz o retrato do histórico das fichas existentes (todas, ou só as dos CNPJs)")
+    parser.add_argument("--pendentes", action="store_true",
+                        help="só lista as fichas não aprovadas ou com \"(a preencher)\"; não lê o acervo nem grava")
     args = parser.parse_args()
+    warnings.filterwarnings("ignore", category=UserWarning, module=r"openpyxl\..*")
 
+    if args.pendentes:
+        if args.atualizar_historico is not None:
+            sys.exit("--pendentes não combina com --atualizar-historico")
+        registry = None
+        if args.empresas and args.empresas.is_file():
+            try:
+                registry = Registry.read(args.empresas)
+            except ValueError as error:
+                sys.exit(f"Planilha de empresas: {error}")
+        else:
+            print("Sem planilha de empresas: os nomes de \"Qual serviço usar\" não são conferidos.")
+        list_pending(args.saida, registry)
+        return
+    if args.pasta is None:
+        parser.error("informe a pasta do acervo de XMLs (ou use --pendentes)")
     root = args.pasta.resolve()
     if not root.is_dir():
         sys.exit(f"Pasta não encontrada: {root}")
@@ -368,7 +461,6 @@ def main():
         except ValueError as error:
             sys.exit(f"--atualizar-historico: {error}")
 
-    warnings.filterwarnings("ignore", category=UserWarning, module=r"openpyxl\..*")
     try:
         registry = Registry.read(args.empresas)
     except ValueError as error:
@@ -423,6 +515,10 @@ def main():
         print("  histórico refeito:", name)
     for notice in notices:
         print("Aviso:", notice)
+    cards, _ = find_cards(args.saida)
+    drafts = sum(review_card(CardText.read(path).text, None)[0] != STATUS_APPROVED for path in cards.values())
+    if drafts:
+        print(f"{drafts} fichas ainda não aprovadas pela equipe fiscal: veja com --pendentes.")
 
 
 if __name__ == "__main__":

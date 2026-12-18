@@ -135,6 +135,31 @@ ou `--empresas`). Só lê arquivos locais.
   no histórico. Ficha sem os marcadores não é alterada.
 - A cada execução, os nomes em negrito de "Qual serviço usar" são conferidos com a
   coluna `servico` da planilha. Nome que não existe vira aviso.
+
+### Aprovação pela equipe fiscal
+
+Toda ficha nova nasce como rascunho. No topo do arquivo:
+
+```yaml
+status: rascunho
+aprovada_por: ""
+aprovada_em: ""
+```
+
+Depois da revisão, quem aprova troca para `status: aprovada`, preenche `aprovada_por`
+(o nome) e `aprovada_em` (data `AAAA-MM-DD`) e anota a aprovação em "Histórico de
+alterações". O script nunca muda o status, nem ao refazer o retrato do histórico.
+Ficha sem o campo `status` vale rascunho.
+
+Para ver o que falta, sem ler o acervo e sem gravar nada:
+
+```powershell
+.venv\Scripts\python.exe build_cards.py --pendentes --saida "G:\...\biblioteca-nfse\_fichas"
+```
+
+A lista mostra as fichas em rascunho, com status desconhecido, aprovadas sem nome ou
+data, com seções ainda "(a preencher)" ou com um nome de serviço que não existe na
+planilha. Uma ficha aprovada e sem pendência não aparece.
 - Dados pessoais: tomador pessoa física aparece só como contagem, e as descrições vêm
   só das notas para PJ e só quando o texto se repete. Revise as fichas antes de
   publicá-las: a razão social de MEI traz o CPF do titular.

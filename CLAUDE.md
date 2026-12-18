@@ -43,6 +43,8 @@ O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/READ
 # só cria as que faltam em --saida (padrão solicitacoes/fichas); --atualizar-historico [CNPJ ...]
 # refaz só o trecho gerado. Só lê arquivos locais
 .venv\Scripts\python.exe build_cards.py <pasta> [--saida PASTA] [--desde AAAA-MM] [--empresas X.xlsx] [--atualizar-historico [CNPJ ...]]
+# Fichas ainda não aprovadas pela equipe fiscal ou com "(a preencher)", sem ler o acervo nem gravar
+.venv\Scripts\python.exe build_cards.py --pendentes [--saida PASTA] [--empresas X.xlsx]
 
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
@@ -169,6 +171,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - O serviço de cada nota vem do `compare_service` (`servico_cadastrado`) sobre os grupos do `build_services`. O `Registry` traz também a `descricao_do_servico` do cadastro, para a tabela de serviços.
   - Dados pessoais: tomador com CPF só entra como contagem; descrições só de notas para PJ e só repetidas (`normalize_description`), porque nas clínicas a descrição pode ter o nome do paciente.
   - `check_manual_names` confere os nomes em negrito de "Qual serviço usar" com a coluna `servico` (`normalize_text`) e só avisa.
+  - Aprovação (#16): `status: rascunho | aprovada`, `aprovada_por` e `aprovada_em` (AAAA-MM-DD) no frontmatter. A ficha nova nasce `rascunho`; sem `status` (criada antes do campo), vale `rascunho`. Quem aprova é uma pessoa, editando o topo da ficha: o script nunca muda o status, nem no `--atualizar-historico`. `review_card` aponta status desconhecido, aprovada sem `aprovada_por`/`aprovada_em` válida, seções com "(a preencher)" fora do retrato do histórico e nomes de serviço que não existem; `--pendentes` (`list_pending`) lista o que não está aprovado sem pendência. O frontmatter é lido por `frontmatter`, só `chave: valor`, sem biblioteca de YAML.
 - `currencies.py`: sigla ISO 4217 → (número ISO 4217, nome no portal). Ver "Comércio exterior" em Particularidades do portal.
 - `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação com `config.environment()` (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.
 - `main.py`: todo o fluxo no navegador.
