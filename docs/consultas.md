@@ -104,6 +104,70 @@ vezes é o da contabilidade: confira antes de copiar.
 Notas canceladas ficam só na aba Notas: as de teste (ex.: R$ 1,00 canceladas)
 não viram serviço.
 
+## `build_cards.py`: fichas de serviço por cliente
+
+Gera uma ficha `.md` por empresa, que diz **qual serviço usar** num pedido. Ela serve
+ao analista novo e ao agente de IA que vai ler os pedidos por e-mail. A ficha sai do
+mesmo acervo de XMLs do `analyze_xml.py` e da planilha de empresas (`COMPANIES_PATH`
+ou `--empresas`). Só lê arquivos locais.
+
+```powershell
+# Primeira leva, em solicitacoes\fichas, para revisão
+.venv\Scripts\python.exe build_cards.py "C:\caminho\xmls" --desde 2026-07
+
+# Direto na pasta das fichas no Drive: só as empresas novas ganham ficha
+.venv\Scripts\python.exe build_cards.py "C:\caminho\xmls" --saida "G:\...\biblioteca-nfse\_fichas"
+
+# Refazer o retrato do histórico (de todas, ou só dos CNPJs informados)
+.venv\Scripts\python.exe build_cards.py "C:\caminho\xmls" --saida "G:\...\_fichas" --atualizar-historico 11401180000130
+```
+
+- O nome do arquivo é `<cnpj> - <apelido>.md`. O apelido pode ser trocado à mão: a
+  ficha é achada pelo CNPJ. Duas fichas do mesmo CNPJ: nenhuma é alterada, e o script
+  avisa.
+- **Ficha que já existe nunca é reescrita.** Depois de criada, quem a mantém é um
+  analista, ou o agente a pedido de um analista, e cada mudança vai para "Histórico de
+  alterações".
+- Com `--atualizar-historico`, só o trecho entre `<!-- historico:inicio` e
+  `<!-- historico:fim -->` é refeito: serviços da planilha, tomadores PJ → serviço
+  usado, descrições que se repetem e pendências. O resto do arquivo fica igual,
+  inclusive o BOM e as quebras de linha do Bloco de Notas, e entra uma linha datada
+  no histórico. Ficha sem os marcadores não é alterada.
+- A cada execução, os nomes em negrito de "Qual serviço usar" são conferidos com a
+  coluna `servico` da planilha. Nome que não existe vira aviso.
+
+### Aprovação pela equipe fiscal
+
+Toda ficha nova nasce como rascunho. No topo do arquivo:
+
+```yaml
+status: rascunho
+aprovada_por: ""
+aprovada_em: ""
+```
+
+Depois da revisão, quem aprova troca para `status: aprovada`, preenche `aprovada_por`
+(o nome) e `aprovada_em` (data `AAAA-MM-DD`) e anota a aprovação em "Histórico de
+alterações". O script nunca muda o status, nem ao refazer o retrato do histórico.
+Ficha sem o campo `status` vale rascunho.
+
+Para ver o que falta, sem ler o acervo e sem gravar nada:
+
+```powershell
+.venv\Scripts\python.exe build_cards.py --pendentes --saida "G:\...\biblioteca-nfse\_fichas"
+```
+
+A lista mostra as fichas em rascunho, com status desconhecido, aprovadas sem nome ou
+data, com seções ainda "(a preencher)" ou com um nome de serviço que não existe na
+planilha. Uma ficha aprovada e sem pendência não aparece.
+- Dados pessoais: só o tomador com CNPJ aparece pelo nome. Pessoa física, tomador não
+  informado e tomador no exterior aparecem só como contagem (o exterior, por país). As
+  descrições vêm só das notas para CNPJ, só quando o texto se repete e com os números
+  trocados por `#`. Revise as fichas antes de publicá-las: a razão social de MEI traz o
+  CPF do titular.
+- Ficha salva fora de UTF-8 (ANSI, por exemplo) vira aviso e não é lida nem alterada:
+  salve-a de novo como UTF-8.
+
 ## Conferir uma nota específica
 
 Para ver o XML e o DANFSe de uma nota já emitida, sem abrir o portal:
