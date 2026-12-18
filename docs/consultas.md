@@ -104,6 +104,41 @@ vezes é o da contabilidade: confira antes de copiar.
 Notas canceladas ficam só na aba Notas: as de teste (ex.: R$ 1,00 canceladas)
 não viram serviço.
 
+## `build_cards.py`: fichas de serviço por cliente
+
+Gera uma ficha `.md` por empresa, que diz **qual serviço usar** num pedido. Ela serve
+ao analista novo e ao agente de IA que vai ler os pedidos por e-mail. A ficha sai do
+mesmo acervo de XMLs do `analyze_xml.py` e da planilha de empresas (`COMPANIES_PATH`
+ou `--empresas`). Só lê arquivos locais.
+
+```powershell
+# Primeira leva, em solicitacoes\fichas, para revisão
+.venv\Scripts\python.exe build_cards.py "C:\caminho\xmls" --desde 2026-07
+
+# Direto na pasta das fichas no Drive: só as empresas novas ganham ficha
+.venv\Scripts\python.exe build_cards.py "C:\caminho\xmls" --saida "G:\...\biblioteca-nfse\_fichas"
+
+# Refazer o retrato do histórico (de todas, ou só dos CNPJs informados)
+.venv\Scripts\python.exe build_cards.py "C:\caminho\xmls" --saida "G:\...\_fichas" --atualizar-historico 11401180000130
+```
+
+- O nome do arquivo é `<cnpj> - <apelido>.md`. O apelido pode ser trocado à mão: a
+  ficha é achada pelo CNPJ. Duas fichas do mesmo CNPJ: nenhuma é alterada, e o script
+  avisa.
+- **Ficha que já existe nunca é reescrita.** Depois de criada, quem a mantém é um
+  analista, ou o agente a pedido de um analista, e cada mudança vai para "Histórico de
+  alterações".
+- Com `--atualizar-historico`, só o trecho entre `<!-- historico:inicio` e
+  `<!-- historico:fim -->` é refeito: serviços da planilha, tomadores PJ → serviço
+  usado, descrições que se repetem e pendências. O resto do arquivo fica igual,
+  inclusive o BOM e as quebras de linha do Bloco de Notas, e entra uma linha datada
+  no histórico. Ficha sem os marcadores não é alterada.
+- A cada execução, os nomes em negrito de "Qual serviço usar" são conferidos com a
+  coluna `servico` da planilha. Nome que não existe vira aviso.
+- Dados pessoais: tomador pessoa física aparece só como contagem, e as descrições vêm
+  só das notas para PJ e só quando o texto se repete. Revise as fichas antes de
+  publicá-las: a razão social de MEI traz o CPF do titular.
+
 ## Conferir uma nota específica
 
 Para ver o XML e o DANFSe de uma nota já emitida, sem abrir o portal:

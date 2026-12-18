@@ -39,6 +39,11 @@ O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/READ
 # Compara com a planilha de empresas (COMPANIES_PATH ou --empresas) e confere os certificados do mapa
 .venv\Scripts\python.exe analyze_xml.py <pasta> [--saida arquivo.xlsx] [--desde AAAA-MM] [--empresas X.xlsx] [--certificados X.json]
 
+# Fichas de serviço por cliente (.md) a partir do mesmo acervo e da planilha de empresas:
+# só cria as que faltam em --saida (padrão solicitacoes/fichas); --atualizar-historico [CNPJ ...]
+# refaz só o trecho gerado. Só lê arquivos locais
+.venv\Scripts\python.exe build_cards.py <pasta> [--saida PASTA] [--desde AAAA-MM] [--empresas X.xlsx] [--atualizar-historico [CNPJ ...]]
+
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
 
@@ -143,7 +148,7 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - `fetch_watermark(context, certificate, chave)`: consulta `GET /nfse/{chave}/eventos/{tipo}/1` para 101101 (cancelamento → "CANCELADA") e 105102 (cancelamento por substituição, registrado na nota substituída → "SUBSTITUÍDA"). 200 = a nota tem o evento; 404 = não tem; outro status é `NfseApiError`. Verificado na produção em 12/2026: uma nota cancelada (101101 → 200, com `xMotivo`) e uma substituída (105102 → 200, com `chSubstituta`, a chave da nota que a substituiu; 101101 → 404). Nas duas, o DANFSe gerado bateu com o do portal.
   - `save_nfse_xml`: grava em `DANFSE_DIR/xml/<ambiente>/NFSe <número> - <prestador> x <tomador>.xml` (do próprio XML, com o `clean_filename` do `danfse.py`). Nunca sobrescreve: mesmo conteúdo é aceito como já salvo; nome ocupado por outro conteúdo vira `NFSe <chave>.xml`. `saved_access_keys` lê as chaves dos XMLs já salvos pelo conteúdo, não pelo nome.
 - `download_xml.py`: lê o registro do ambiente (`EmissionLog.rows()`), escolhe o certificado pelo CNPJ da chave, confere-os com `prepare_certificates` e baixa só as chaves sem XML salvo. As linhas sem chave (`a confirmar` ou anteriores à coluna) são listadas para conferência no portal, sem contar como falha. Com `--pdf`, gera o DANFSe de cada XML de `DANFSE_DIR/xml/<ambiente>/` que ainda não tem PDF de mesmo nome em `DANFSE_DIR`. Com `--chave` (não combina com `--cnpj`/`--limit`), ignora o registro: confere o formato antes de qualquer pedido, baixa só as chaves informadas e, com `--pdf`, gera só o DANFSe delas (avisando quando o PDF já existe). Antes de gerar cada PDF, consulta os eventos da nota (`fetch_watermark`) para a marca d'água; se a consulta falha, não gera, porque um PDF sem "CANCELADA" de uma nota cancelada é pior que nenhum. O PDF já existente não é refeito: para refazer, apague-o.
-- `analyze_xml.py`: planilha de análise dos XMLs baixados do portal (uma pasta por empresa), para mapear a aba Serviços. Sem rede e sem certificado. Ninguém o importa.
+- `analyze_xml.py`: planilha de análise dos XMLs baixados do portal (uma pasta por empresa), para mapear a aba Serviços. Sem rede e sem certificado. Só o `build_cards.py` o importa (`scan`, `build_services`, `compare_service`, `Registry`): mudanças nessas funções valem para os dois. `build_services` guarda as notas de cada grupo em `_notas`, que o `write_sheet` não escreve.
   - O tipo de cada arquivo vem da raiz do XML (`NFSe` ou `evento`), não da pasta. Os campos são lidos por nome de tag com o `Node` do `danfse_pdf.py`, porque a ordem muda entre os leiautes 1.01 e 1.02. O leiaute é o `versao` da raiz `<NFSe>`.
   - O acervo traz, por empresa, as subpastas `Emitidas`, `Recebidas` e `Outros`. O CNPJ da empresa da pasta é o prestador mais comum de `Emitidas` (`company_cnpjs`), e cada nota vira `emitida` (prestador = empresa), `recebida` (tomador = empresa) ou `outra` (ex.: intermediária) na coluna `direcao`. Só as emitidas entram em serviços, tomadores e empresas. Nota numa subpasta que não bate com a direção vai para Problemas.
   - A situação vem dos eventos (101101 → `cancelada`, 105102 → `substituída`), ligados pela `chNFSe`. Só as notas ativas viram serviço e tomador. Os cStat 100, 101 (substituição), 102 (decisão judicial), 103 (avulsa) e 107 (MEI) são válidos (`NFSE_STATUSES`).
@@ -158,6 +163,12 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
     - `advise_services` preenche `sugestao_juntar` e `descricao_onde`; `tomador_fixo` vem do `build_services`. `rate_warning` avisa quando a última nota é de antes do mês passado.
     - Em `Empresas`, as primeiras colunas são `COMPANY_TEMPLATE_COLUMNS`, na ordem do modelo, para copiar direto.
   - A planilha (`analise-servicos*.xlsx`) tem dados de clientes e está no `.gitignore`.
+- `build_cards.py`: fichas de serviço por cliente (`<cnpj> - <apelido>.md`), para o analista e o futuro agente de e-mail. Sem rede e sem certificado. O agente identifica o CNPJ do remetente fora da ficha (MCP do Acessórias).
+  - Ciclo de vida: a ficha é criada **uma vez** a partir do acervo; depois é mantida por pessoas (ou pelo agente, a pedido delas). O script **nunca reescreve uma ficha existente**. A ficha é achada pelo CNPJ no começo do nome, e duas do mesmo CNPJ bloqueiam as duas.
+  - `--atualizar-historico` troca só o trecho entre `<!-- historico:inicio` e `<!-- historico:fim -->` e acrescenta uma linha em "Histórico de alterações"; `CardText` preserva o BOM e o CRLF do Bloco de Notas. Sem os marcadores, só avisa.
+  - O serviço de cada nota vem do `compare_service` (`servico_cadastrado`) sobre os grupos do `build_services`. O `Registry` traz também a `descricao_do_servico` do cadastro, para a tabela de serviços.
+  - Dados pessoais: tomador com CPF só entra como contagem; descrições só de notas para PJ e só repetidas (`normalize_description`), porque nas clínicas a descrição pode ter o nome do paciente.
+  - `check_manual_names` confere os nomes em negrito de "Qual serviço usar" com a coluna `servico` (`normalize_text`) e só avisa.
 - `currencies.py`: sigla ISO 4217 → (número ISO 4217, nome no portal). Ver "Comércio exterior" em Particularidades do portal.
 - `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação com `config.environment()` (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.
 - `main.py`: todo o fluxo no navegador.

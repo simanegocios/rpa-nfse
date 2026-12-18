@@ -22,7 +22,8 @@ Só lê: sem rede e sem navegador; os .pfx do mapa são abertos só para ler CNP
 evento) vem da raiz do próprio XML, não do nome da pasta. Os campos são lidos por
 nome de tag, porque a ordem muda entre os leiautes 1.01 e 1.02.
 
-Ninguém importa este módulo.
+Só o build_cards.py importa este módulo, para gerar as fichas de serviço a partir da
+mesma leitura do acervo.
 """
 
 import argparse
@@ -505,6 +506,9 @@ def build_services(active: list[Note]) -> list[dict[str, object]]:
         if len(group) > 1 and len(takers) == 1:
             document, name = next(iter(takers))
             row["tomador_fixo"] = f"{document or '-'} - {name}"
+        # As notas do grupo, para o build_cards.py saber o serviço de cada nota. Chave
+        # interna: o write_sheet escreve só as colunas pedidas
+        row["_notas"] = group
         rows.append(row)
     rows.sort(key=lambda row: (row["razao_social"], -row["qtd_notas"]))
     return rows
@@ -703,7 +707,7 @@ class Registry:
             cnpj = cnpj_key(row["cnpj_emissor"])
             company = companies.get(cnpj, {})
             merged = {column: row.get(column) if not is_blank(row.get(column)) else company.get(column)
-                      for column in (*COMPARED_FIELDS, "aliquota_iss_retido")}
+                      for column in (*COMPARED_FIELDS, "aliquota_iss_retido", "descricao_do_servico")}
             merged[SERVICE_KEY_COLUMN] = row.get(SERVICE_KEY_COLUMN) or ""
             services[cnpj].append(merged)
         # Planilha antiga, sem a aba Serviços: o serviço mora na própria linha da empresa

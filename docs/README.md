@@ -11,7 +11,7 @@ Todos os comandos rodam no PowerShell, na pasta do projeto, com o Python do venv
 | XML e DANFSe (PDF) | [xml-e-danfse.md](xml-e-danfse.md) | `download_xml.py`, `rename_danfse.py` |
 | Certificados A1 | [certificados.md](certificados.md) | `check_certificates.py`, `check_certificate.py` |
 | Usar o portal à mão e gravar fluxos | [portal.md](portal.md) | `open_portal.py`, `record_session.py`, `playwright codegen` |
-| Consultas e relatórios | [consultas.md](consultas.md) | `check_emissions.py`, `analyze_xml.py` |
+| Consultas e relatórios | [consultas.md](consultas.md) | `check_emissions.py`, `analyze_xml.py`, `build_cards.py` |
 | Modelos de planilha | [planilhas.md](planilhas.md) | `build_templates.py` |
 
 ## Ambiente: homologação ou produção
@@ -37,6 +37,7 @@ O que cada script faz com o ambiente:
 | `check_certificates.py` / `check_certificate.py` | sim | não | não |
 | `rename_danfse.py` / `build_templates.py` | sim | renomeia PDFs / grava modelos | não |
 | `analyze_xml.py` | sim (arquivos locais) | planilha de análise `.xlsx` | não |
+| `build_cards.py` | sim (arquivos locais) | fichas `.md` (só cria as que faltam) | não |
 
 Na produção, emissão, cancelamento e substituição de nota são sempre decisão de
 uma pessoa.
