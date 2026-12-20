@@ -1,0 +1,4 @@
+# Dependências de desenvolvimento: as do RPA mais os testes e o lint (usadas também pela CI)
+-r requirements.txt
+pytest==9.2.0
+ruff==0.17.8

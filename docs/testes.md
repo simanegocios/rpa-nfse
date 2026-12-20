@@ -1,0 +1,61 @@
+# Testes automatizados e CI
+
+Os testes conferem as regras que **não dependem do portal**: a validação da planilha,
+o registro que impede nota duplicada, a conferência dos certificados, a leitura da
+API da SEFIN e o DANFSe gerado do XML. Eles não usam rede, certificado real nem o
+`.env` da máquina, e nada neles emite nota.
+
+O preenchimento no navegador (`main.py`) continua sendo validado à mão na
+**homologação**, como descrito no [`CLAUDE.md`](../CLAUDE.md).
+
+## Rodar na máquina
+
+```powershell
+# Só na primeira vez (ou quando o requirements-dev.txt mudar): pytest e ruff
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+
+# Todos os testes
+.venv\Scripts\python.exe -m pytest
+
+# Um arquivo, ou só os testes com uma palavra no nome
+.venv\Scripts\python.exe -m pytest tests\test_emission_log.py
+.venv\Scripts\python.exe -m pytest -k cnpj
+
+# Lint (erros de verdade: sintaxe, nome indefinido, import não usado)
+.venv\Scripts\python.exe -m ruff check .
+```
+
+## O que cada arquivo testa
+
+| Arquivo | O que confere |
+|---|---|
+| `tests/test_invoices_parsers.py` | Cada regra de célula: CNPJ/CPF (inclusive alfanumérico e documento numérico recusado), valores, alíquotas, datas, códigos, país e moeda |
+| `tests/test_invoices_planilha.py` | A planilha inteira, a partir do modelo versionado: erro com linha e coluna, linha oculta, fórmula sem valor salvo, `-`, arquivo que não é `.xlsx` |
+| `tests/test_invoices_empresas.py` | A planilha de empresas: herança Notas → Serviço → Empresa, `-` desligando a herança, tomador nunca da aba Empresas, qual serviço a nota usa, obra em bloco |
+| `tests/test_build_templates.py` | Os modelos versionados estão em dia com o `build_templates.py`, e os dois modelos juntos dão as mesmas notas do modelo completo |
+| `tests/test_emission_log.py` | O registro de emitidas: o que já saiu é pulado, o que entra na identidade da nota, `a confirmar`, possível duplicata e registro antigo |
+| `tests/test_certificates.py` | Certificados gerados no próprio teste: CNPJ do SubjectAltName e do CN, `.pfx` antigo (3DES), senha errada, vencido, de outra empresa |
+| `tests/test_nfse_api.py` | A chave de acesso, as mensagens de erro da API, a resposta simulada (sem rede), a marca d'água e a gravação do XML sem sobrescrever |
+| `tests/test_danfse.py` | O PDF gerado de um XML fictício, lido de volta: nome do arquivo, tarja de homologação, "CANCELADA" e nada sobrescrito |
+| `tests/test_config.py` | `AMBIENTE` inválido para o script |
+
+Os dados comuns (XML fictício, chave de acesso, planilha montada do zero) ficam em
+`tests/conftest.py`.
+
+## CI (GitHub Actions)
+
+O arquivo `.github/workflows/ci.yml` roda o lint e os testes a cada push no `main` e
+em todo pull request, no Linux, com o Python 3.11. O resultado aparece no PR. A CI
+não usa segredos nem certificados.
+
+## Ao mudar o código
+
+- Mudou uma regra da planilha (`invoices.py`)? Acrescente o caso em
+  `test_invoices_parsers.py`, `test_invoices_planilha.py` ou, se for da planilha de
+  empresas, `test_invoices_empresas.py`.
+- Mudou o `build_templates.py`? Rode o script e versione os dois modelos: o
+  `test_build_templates.py` falha enquanto os modelos estiverem desatualizados.
+- Mudou a identidade da nota no registro (`emission_log.py`)? Atualize
+  `test_emission_log.py`: é o teste que garante que nenhuma nota sai duas vezes.
+- Os testes usam só dados fictícios. Nunca coloque CNPJ, CPF, certificado ou XML de
+  cliente real na pasta `tests/`.

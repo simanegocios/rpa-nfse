@@ -1,0 +1,16 @@
+# Configuração das ferramentas de desenvolvimento (lint e testes). O projeto não é um
+# pacote instalável: os scripts rodam da raiz, com o Python do .venv
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# Só erros de verdade (sintaxe, nome indefinido, import não usado, comparação errada),
+# sem regras de estilo: o código atual passa, e o lint não força reformatação
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+# Os testes importam os módulos da raiz (invoices, emission_log...) como os scripts fazem
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"

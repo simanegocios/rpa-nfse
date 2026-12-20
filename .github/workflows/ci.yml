@@ -1,0 +1,43 @@
+# CI: lint e testes automatizados a cada push no main e em todo pull request.
+# Não usa portal, certificado nem segredo: os testes rodam com dados fictícios, e nada
+# aqui emite nota. O fluxo no navegador continua sendo validado na homologação (CLAUDE.md).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Um push novo no mesmo PR cancela a execução anterior, que já ficou velha
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    name: Lint e testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"  # a mesma do .venv do projeto
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Instalar dependências
+        # Só os pacotes do Python: o Chromium do Playwright não é baixado, porque os testes não abrem navegador
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Testes (pytest)
+        run: pytest
