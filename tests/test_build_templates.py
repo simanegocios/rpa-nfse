@@ -12,7 +12,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from conftest import EXAMPLE_COMPANIES, EXAMPLE_INVOICES, REPO_ROOT, write_xlsx
+from helpers import EXAMPLE_COMPANIES, EXAMPLE_INVOICES, REPO_ROOT, write_xlsx
 from invoices import FOREIGN_TAKER_COLUMNS, TAKER_LOCATION_COLUMN, load_invoices
 
 

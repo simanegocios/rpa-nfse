@@ -16,7 +16,7 @@ from decimal import Decimal
 
 import pytest
 
-from conftest import ISSUER_CNPJ, TAKER_CNPJ, write_xlsx
+from helpers import ISSUER_CNPJ, TAKER_CNPJ, write_xlsx
 from invoices import InvoiceReadError, load_invoices
 
 COMPANY = {

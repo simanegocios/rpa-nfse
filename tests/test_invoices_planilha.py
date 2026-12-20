@@ -11,7 +11,7 @@ import pytest
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
-from conftest import EXAMPLE_COMPANIES, EXAMPLE_INVOICES
+from helpers import EXAMPLE_COMPANIES, EXAMPLE_INVOICES
 from invoices import BRAZIL, InvoiceReadError, load_invoices
 
 # Letra de cada coluna no modelo, lida do cabeçalho: os testes não quebram se a ordem mudar

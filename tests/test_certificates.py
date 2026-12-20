@@ -21,7 +21,7 @@ from cryptography.x509.oid import NameOID
 from certificates import (
     ICP_BRASIL_CNPJ_OID, CertificateError, open_certificate, prepare_certificates, read_certificate_map,
 )
-from conftest import ISSUER_CNPJ
+from helpers import ISSUER_CNPJ
 
 PASSWORD = "senha-de-teste"
 OTHER_CNPJ = "01685053000156"

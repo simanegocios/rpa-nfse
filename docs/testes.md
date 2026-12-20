@@ -39,8 +39,9 @@ O preenchimento no navegador (`main.py`) continua sendo validado à mão na
 | `tests/test_danfse.py` | O PDF gerado de um XML fictício, lido de volta: nome do arquivo, tarja de homologação, "CANCELADA" e nada sobrescrito |
 | `tests/test_config.py` | `AMBIENTE` inválido para o script |
 
-Os dados comuns (XML fictício, chave de acesso, planilha montada do zero) ficam em
-`tests/conftest.py`.
+Os dados fictícios e as funções de apoio (XML, chave de acesso, planilha montada do
+zero) ficam em `tests/helpers.py`, que os testes importam. O `tests/conftest.py` é do
+pytest: isola o ambiente do `.env` da máquina e guarda as fixtures.
 
 ## CI (GitHub Actions)
 

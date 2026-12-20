@@ -16,7 +16,7 @@ import pytest
 
 import nfse_api
 from certificates import Certificate
-from conftest import ISSUER_CNPJ, TAKER_CNPJ
+from helpers import ISSUER_CNPJ, TAKER_CNPJ
 from nfse_api import (
     NfseApiError, check_key, error_message, fetch_nfse_xml, fetch_watermark, issuer_cnpj, letter_key_hint,
     read_access_key, save_nfse_xml, saved_access_keys, xml_filename,
