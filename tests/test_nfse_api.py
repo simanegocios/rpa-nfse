@@ -155,6 +155,15 @@ def test_event_lookup_failure_is_an_error(monkeypatch, make_access_key):
         fetch_watermark(None, CERTIFICATE, key)
 
 
+@pytest.mark.parametrize("lookup", [fetch_watermark, fetch_nfse_xml])
+def test_key_of_another_issuer_makes_no_request(monkeypatch, make_access_key, lookup):
+    """A chave de outro emissor é recusada antes de qualquer pedido à API."""
+    requested = fake_get(monkeypatch, {})
+    with pytest.raises(NfseApiError, match="nada consultado"):
+        lookup(None, CERTIFICATE, make_access_key(cnpj=TAKER_CNPJ))
+    assert requested == []
+
+
 # --- Leitura e gravação do XML ----------------------------------------------------------
 
 def test_read_key_and_filename(make_access_key, make_nfse_xml):
