@@ -14,7 +14,7 @@ O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/READ
 # Executar (Windows, venv local com Python 3.11)
 .venv\Scripts\python.exe main.py
 
-# Dependências: playwright, python-dotenv, cryptography, pypdf e openpyxl
+# Dependências: playwright, python-dotenv, cryptography, pypdf, openpyxl, certifi e reportlab
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m playwright install chromium
 
@@ -68,9 +68,14 @@ O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/READ
 
 # Gravar em uma página que não exige login
 .venv\Scripts\python.exe -m playwright codegen <url>
+
+# Testes automatizados e lint (dependências de desenvolvimento em requirements-dev.txt)
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe -m ruff check .
 ```
 
-O projeto não tem testes automatizados, lint nem build. A validação é feita rodando contra a **homologação** (Produção Restrita, sem valor fiscal). Lá o Claude Code está autorizado a abrir o portal com o `open_portal.py` (CNPJ do emissor da nota de teste ou outro do mapa de certificados), rodar o `main.py` e **emitir notas de teste** para investigar problemas; o XML vem pela API e o DANFSe é gerado localmente, sem captcha, e o `download_xml.py` pode rodar à vontade na homologação. Só com `DANFSE_PORTAL=true` o DANFSe vem do portal e depende de uma pessoa, por causa do hCaptcha. Na **produção**, o Claude Code pode conferir, ler e checar os campos: rodar o `download_xml.py` (inclusive `--chave` e `--pdf`), os `check_*.py`, abrir o portal com o `open_portal.py` só para olhar e rodar o `main.py` com `EMIT_NFSE=false` (para na revisão). **Nenhuma emissão, cancelamento ou substituição de nota na produção sem autorização direta do usuário na conversa.** Antes de rodar qualquer script, confira o `AMBIENTE` do `.env`: o usuário o troca para `producao` nas próprias execuções.
+Os testes (`tests/`, ver "Testes e CI") cobrem o que não depende do portal. O projeto não tem build. O fluxo no navegador é validado rodando contra a **homologação** (Produção Restrita, sem valor fiscal). Lá o Claude Code está autorizado a abrir o portal com o `open_portal.py` (CNPJ do emissor da nota de teste ou outro do mapa de certificados), rodar o `main.py` e **emitir notas de teste** para investigar problemas; o XML vem pela API e o DANFSe é gerado localmente, sem captcha, e o `download_xml.py` pode rodar à vontade na homologação. Só com `DANFSE_PORTAL=true` o DANFSe vem do portal e depende de uma pessoa, por causa do hCaptcha. Na **produção**, o Claude Code pode conferir, ler e checar os campos: rodar o `download_xml.py` (inclusive `--chave` e `--pdf`), os `check_*.py`, abrir o portal com o `open_portal.py` só para olhar e rodar o `main.py` com `EMIT_NFSE=false` (para na revisão). **Nenhuma emissão, cancelamento ou substituição de nota na produção sem autorização direta do usuário na conversa.** Antes de rodar qualquer script, confira o `AMBIENTE` do `.env`: o usuário o troca para `producao` nas próprias execuções.
 
 ## Arquitetura
 
@@ -260,7 +265,8 @@ Cada lugar abaixo é uma decisão sobre a coluna. Confira todos:
 3. `main.py`: o preenchimento na etapa (`fill_*`), com o helper do tipo de componente.
 4. `analyze_xml.py` (análise dos XMLs para mapear a aba Serviços): colunas dentro de um bloco já existente (`FOREIGN_TRADE_COLUMNS`, `WORK_SITE_COLUMNS`, `ISS_WITHHOLDING_COLUMNS`) entram sozinhas em `SERVICE_COLUMNS`, mas o valor precisa ser lido do XML no `read_note`. Coluna nova fora deles: acrescente em `SERVICE_COLUMNS` ou `COMPANY_TEMPLATE_COLUMNS` (cópias das listas do `build_templates.py`, na mesma ordem), no `read_note` e, se identifica o serviço, em `COMPARED_FIELDS`. Coluna renomeada: confira `REGISTRY_KEY_COLUMNS` e `REGISTRY_EXPECTED_COLUMNS`.
 5. `emission_log.py`: só se a coluna fizer parte da identidade da nota. Coluna nova no registro vai em `COLUMNS`, `LATER_COLUMNS` e, se puder ficar vazia, `OPTIONAL_COLUMNS`.
-6. Este arquivo: a regra da coluna em `invoices.py` e, se houver, a particularidade do portal.
+6. `tests/`: o parser novo em `test_invoices_parsers.py`; a herança, se for diferente das outras colunas, em `test_invoices_empresas.py`; se a coluna entrou na identidade da nota, `test_emission_log.py`. Se o `read_note` do `analyze_xml.py` passou a ler a coluna, um caso em `test_analyze_xml.py` (o gerador `archive_note` do `tests/helpers.py` pode precisar do campo novo no XML). Se o modelo de notas mudou, confira `test_example_spreadsheet_has_the_three_cases` e `test_build_templates.py`.
+7. Este arquivo: a regra da coluna em `invoices.py` e, se houver, a particularidade do portal.
 
 ## Certificados A1
 
@@ -276,6 +282,18 @@ $openssl = "C:\Program Files\Git\ucrt64\bin\openssl.exe"
 Os arquivos em `certificados/` seguem o padrão `<CNPJ>-<Razao-Social>.pfx`.
 
 `certificados/` (exceto `certificados.exemplo.json`), `.env`, `solicitacoes/*` (exceto exemplos) e `notas-emitidas/` estão no `.gitignore` e nunca devem ser commitados.
+
+## Testes e CI
+
+- `tests/` (pytest; guia em [`docs/testes.md`](docs/testes.md)): parsers, leitura da planilha e herança da planilha de empresas (`invoices.py`), modelos versionados em dia com o `build_templates.py`, registro de emitidas (`emission_log.py`), certificados (`certificates.py`), API da SEFIN (`nfse_api.py`), DANFSe (`danfse_pdf.py` e `danfse.py`), `config.environment()`, análise do acervo (`analyze_xml.py`) e fichas (`build_cards.py`). Nada do Playwright: o `main.py`, o `portal.py` e o `check_emissions.py` não são importados.
+- Sem rede, sem certificado real e sem o `.env` da máquina: o `conftest.py` fixa `AMBIENTE=homologacao`, `EMIT_NFSE=false` e uma `DANFSE_DIR` temporária **antes** de importar o projeto (o `load_dotenv` não sobrescreve o que já está no ambiente). Quem grava arquivo usa o `tmp_path` do pytest. Dados e funções de apoio que os testes importam ficam em `tests/helpers.py`, não no `conftest.py`, que fica só com o ambiente e as fixtures.
+- Dados só fictícios: o CNPJ 11.222.333/0001-81, o tomador e a nota dos modelos versionados, o XML de `nfse_xml()` e o acervo de `archive_note()`/`archive_event()` (`tests/helpers.py`; CPF `123.456.789-00`, com dígitos inválidos de propósito) e certificados autoassinados gerados no teste (`make_pfx`, com o otherName ICP-Brasil e a opção 3DES dos `.pfx` antigos). Nunca coloque dado de cliente em `tests/`.
+- A API é testada trocando `nfse_api.get` (o pedido HTTP) por respostas fixas com `monkeypatch`; o mTLS de verdade só é exercido no `download_xml.py`.
+- `test_invoices_planilha.py` parte do `notas.exemplo.xlsx` e troca células com o openpyxl (a letra da coluna vem do cabeçalho). Para apagar uma célula, atribua `cell.value = None`: `sheet.cell(..., value=None)` não apaga. `test_invoices_empresas.py` monta as planilhas do zero com `write_xlsx` (`tests/helpers.py`), só com as colunas do caso.
+- `test_analyze_xml.py` e `test_build_cards.py` montam o acervo no `tmp_path` (`write_files`) e rodam o `main()` com `sys.argv` trocado pelo `monkeypatch`, sempre com `--saida` e `--empresas` no `tmp_path`. As fichas são conferidas byte a byte: o que não pode mudar é comparado com `read_bytes()`.
+- `test_build_templates.py` roda o `build_templates.py` numa pasta temporária e compara os valores com os modelos versionados: mudou o script, gere e versione os modelos. Também confere que as notas do modelo, escritas só com o que muda a cada nota (e a alíquota do Simples, que difere entre elas), dão o mesmo resultado com o `empresas.exemplo.xlsx`.
+- Lint: ruff só com `E4`, `E7`, `E9` e `F` (`pyproject.toml`), erros de verdade sem regras de estilo.
+- CI: `.github/workflows/ci.yml` roda `ruff check .` e `pytest` no Ubuntu e no Windows, ao mesmo tempo (matriz `os`, com `fail-fast: false`), com Python 3.11, a cada push no `main` e em todo PR. Sem segredos. O Windows pega o que só falha lá, como caminho com `\` (use `Path(...).name`, não `split("/")`).
 
 ## Convenções
 
