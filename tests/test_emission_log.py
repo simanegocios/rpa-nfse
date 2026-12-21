@@ -114,6 +114,23 @@ def test_same_client_two_work_sites_are_two_invoices(log_path, invoice):
     assert len(pending) == 1
 
 
+@pytest.mark.parametrize("change", [{"name": "OUTRO CLIENTE LLC"}, {"country": "CA"}])
+def test_two_foreign_takers_are_two_invoices(log_path, example_invoices, change):
+    """O tomador no exterior não tem documento: o que separa dois clientes é o país e o nome.
+
+    Sem eles na identidade, a nota do segundo cliente (mesmo valor, data e serviço) seria
+    pulada como já emitida.
+    """
+    abroad = example_invoices[1]
+    EmissionLog(log_path).record(abroad, STATUS_EMITTED)
+    other = replace(abroad, foreign_taker=replace(abroad.foreign_taker, **change))
+    # Só a nota do segundo cliente: junto com a primeira, a linha do registro seria usada por
+    # ela, e a outra ficaria pendente mesmo sem o tomador na identidade
+    pending, emitted, suspects = reloaded(log_path).split_pending([other])
+    assert pending == [other]
+    assert emitted == suspects == []
+
+
 def test_identity_ignores_document_punctuation_and_name_case():
     common = ("11222333000181", "29/10/2026")
     assert identity(*common, "01.685.053/0001-56", "04.12.01.001", Decimal("259.7"), "", "") == \
