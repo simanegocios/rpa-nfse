@@ -13,7 +13,7 @@ Partes principais, na ordem do arquivo:
 - emissão: emit_step, read_access_key, download_danfse, emit_invoice;
 - main(): skip_registered, print_issuer_summary e o laço por emissor.
 
-Ninguém importa este módulo. A configuração vem de config.py e o login de
+Nenhum script importa este módulo, só o test_emit_invoice.py. A configuração vem de config.py e o login de
 portal.py. Os contornos do portal estão explicados nos comentários e no
 CLAUDE.md ("Particularidades do portal").
 """
