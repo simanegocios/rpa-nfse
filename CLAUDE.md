@@ -57,6 +57,11 @@ O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/READ
 # --chave: só estas chaves (de qualquer emissor do mapa), sem ler o registro
 .venv\Scripts\python.exe download_xml.py --chave CHAVE [CHAVE ...] [--pdf]
 
+# Conferir se o gov.br publicou versão nova da documentação oficial (anexos, NT 008, XSD).
+# Sem argumento só lê; --baixar grava em docs/gov-docs/ os documentos acompanhados que faltam.
+# Sai com código 1 se faltar algum. Rodar antes de usar um anexo e quando sair uma NT
+.venv\Scripts\python.exe check_gov_docs.py [--baixar]
+
 # Gravar um fluxo novo no portal para mapear campos: loga com o certificado
 # escolhido (menu ou CNPJ no argumento) e abre o Inspector com page.pause()
 .venv\Scripts\python.exe record_session.py [cnpj]
@@ -173,6 +178,13 @@ O projeto não tem testes automatizados, lint nem build. A validação é feita 
   - Robustez: `find_cards` aceita CNPJ (14) ou CPF (11) do emissor no começo do nome; a criação nunca grava sobre um arquivo existente; ficha fora de UTF-8 vira aviso (`read_card`) e não é lida nem alterada.
   - `check_manual_names` confere os nomes em negrito de "Qual serviço usar" com a coluna `servico` (`normalize_text`) e só avisa.
   - Aprovação (#16): `status: rascunho | aprovada`, `aprovada_por` e `aprovada_em` (AAAA-MM-DD) no frontmatter. A ficha nova nasce `rascunho`; sem `status` (criada antes do campo), vale `rascunho`. Quem aprova é uma pessoa, editando o topo da ficha: o script nunca muda o status, nem no `--atualizar-historico`. `review_card` aponta status desconhecido, aprovada sem `aprovada_por`/`aprovada_em` válida, seções com "(a preencher)" fora do retrato do histórico e nomes de serviço que não existem; `--pendentes` (`list_pending`) lista o que não está aprovado sem pendência. O frontmatter é lido por `frontmatter`, só `chave: valor`, sem biblioteca de YAML.
+- `check_gov_docs.py`: confere a documentação oficial no gov.br. Só `urllib` + `certifi`: sem certificado, sem `.env` e sem `AMBIENTE`.
+  - `docs/gov-docs/`: os documentos oficiais sem alteração (CC BY-ND 3.0), com `fontes.json` (manifesto: URL, página, data em que foi visto e baixado, SHA-256), `SHA256SUMS` e `LEIAME.md`. Os três índices são **gerados** pelo `--baixar`: não edite à mão. O `.gitattributes` desliga a conversão de fim de linha na pasta, porque com CRLF o `sha256sum -c` falha.
+  - Acompanhados (`TRACKED`): Anexo I, Anexo A, Anexo B, NT 008 e esquemas XSD a partir da 1.02. Só eles são baixados e contam para o código 1; os outros só são listados. Para acompanhar mais um, acrescente em `TRACKED`.
+  - Versão nova entra como arquivo novo, sem apagar a anterior, porque a produção aceita os leiautes 1.01 e 1.02 ao mesmo tempo. Documento nunca é sobrescrito: mesmo nome com outro conteúdo (na pasta ou no gov.br) é problema, com código 1. A troca no gov.br sem mudar o nome só é vista quando o arquivo é baixado de novo: a conferência compara links, não conteúdo.
+  - O conteúdo da página vem num JSON com `/` e aspas escapados. O texto traz os links em `href`; a listagem da pasta, em `"@id"`, inclusive arquivos já substituídos. `no_texto` separa os dois, e só o que está no texto é baixado.
+  - O link da página abre um visualizador em HTML com status 200: o arquivo vem de `<link>/@@download/file`. Por isso `download` confere os primeiros bytes (`SIGNATURES`).
+  - Página sem nenhum documento, ou sem um dos acompanhados, é erro e não "nada novo": o portal muda o padrão dos nomes.
 - `currencies.py`: sigla ISO 4217 → (número ISO 4217, nome no portal). Ver "Comércio exterior" em Particularidades do portal.
 - `portal.py`: o que depende do ambiente. Valida `AMBIENTE` na importação com `config.environment()` (valor inválido aborta), lê `CERT_ORIGIN_*` e tem `open_context` e `login`. É importado pelo `main.py`, pelo `portal_session.py` e pelo `check_emissions.py`. Os helpers de preenchimento continuam no `main.py`, que é quem os usa. Nenhum script importa o `main.py`.
 - `main.py`: todo o fluxo no navegador.
