@@ -293,7 +293,7 @@ Os arquivos em `certificados/` seguem o padrão `<CNPJ>-<Razao-Social>.pfx`.
 - `test_analyze_xml.py` e `test_build_cards.py` montam o acervo no `tmp_path` (`write_files`) e rodam o `main()` com `sys.argv` trocado pelo `monkeypatch`, sempre com `--saida` e `--empresas` no `tmp_path`. As fichas são conferidas byte a byte: o que não pode mudar é comparado com `read_bytes()`.
 - `test_build_templates.py` roda o `build_templates.py` numa pasta temporária e compara os valores com os modelos versionados: mudou o script, gere e versione os modelos. Também confere que as notas do modelo, escritas só com o que muda a cada nota (e a alíquota do Simples, que difere entre elas), dão o mesmo resultado com o `empresas.exemplo.xlsx`.
 - Lint: ruff só com `E4`, `E7`, `E9` e `F` (`pyproject.toml`), erros de verdade sem regras de estilo.
-- CI: `.github/workflows/ci.yml` roda `ruff check .` e `pytest` no Ubuntu, com Python 3.11, a cada push no `main` e em todo PR. Sem segredos.
+- CI: `.github/workflows/ci.yml` roda `ruff check .` e `pytest` no Ubuntu e no Windows, ao mesmo tempo (matriz `os`, com `fail-fast: false`), com Python 3.11, a cada push no `main` e em todo PR. Sem segredos. O Windows pega o que só falha lá, como caminho com `\` (use `Path(...).name`, não `split("/")`).
 
 ## Convenções
 

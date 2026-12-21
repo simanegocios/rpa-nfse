@@ -49,7 +49,10 @@ pytest: isola o ambiente do `.env` da máquina e guarda as fixtures.
 ## CI (GitHub Actions)
 
 O arquivo `.github/workflows/ci.yml` roda o lint e os testes a cada push no `main` e
-em todo pull request, no Linux, com o Python 3.11. O resultado aparece no PR. A CI
+em todo pull request, com o Python 3.11, no Linux e no Windows ao mesmo tempo. No PR
+aparecem dois checks, "Lint e testes (ubuntu-latest)" e "Lint e testes
+(windows-latest)", e cada um fica verde ou vermelho por conta própria. O Windows é o
+sistema em que o RPA roda e pega o que só falha lá, como um caminho com `\`. A CI
 não usa segredos nem certificados.
 
 ## Ao mudar o código

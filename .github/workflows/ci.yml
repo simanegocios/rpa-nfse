@@ -18,8 +18,14 @@ concurrency:
 
 jobs:
   testes:
-    name: Lint e testes
-    runs-on: ubuntu-latest
+    name: Lint e testes (${{ matrix.os }})
+    # O RPA roda no Windows; o Ubuntu é o ambiente mais rápido do GitHub. Rodar nos dois
+    # pega diferenças de sistema, como o separador de caminho (\ no Windows, / no Linux)
+    strategy:
+      fail-fast: false  # um sistema falhando não cancela o outro: dá para ver os dois resultados
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
