@@ -2,7 +2,8 @@
 
 Os testes conferem as regras que **não dependem do portal**: a validação da planilha,
 o registro que impede nota duplicada, a conferência dos certificados, a leitura da
-API da SEFIN e o DANFSe gerado do XML. Eles não usam rede, certificado real nem o
+API da SEFIN, o DANFSe gerado do XML, a análise do acervo de XMLs e as fichas de
+serviço. Eles não usam rede, certificado real nem o
 `.env` da máquina, e nada neles emite nota.
 
 O preenchimento no navegador (`main.py`) continua sendo validado à mão na
@@ -38,9 +39,11 @@ O preenchimento no navegador (`main.py`) continua sendo validado à mão na
 | `tests/test_nfse_api.py` | A chave de acesso, as mensagens de erro da API, a resposta simulada (sem rede), a marca d'água e a gravação do XML sem sobrescrever |
 | `tests/test_danfse.py` | O PDF gerado de um XML fictício, lido de volta: nome do arquivo, tarja de homologação, "CANCELADA" e nada sobrescrito |
 | `tests/test_config.py` | `AMBIENTE` inválido para o script |
+| `tests/test_analyze_xml.py` | A análise do acervo: tipo do XML pela raiz, notas canceladas e substituídas, emitida × recebida, serviços agrupados só pelos campos fiscais e a comparação com a planilha de empresas |
+| `tests/test_build_cards.py` | As fichas: ficha existente nunca reescrita, `--atualizar-historico` só no trecho gerado (com BOM e CRLF), dados pessoais fora da ficha, aprovação e `--pendentes` |
 
 Os dados fictícios e as funções de apoio (XML, chave de acesso, planilha montada do
-zero) ficam em `tests/helpers.py`, que os testes importam. O `tests/conftest.py` é do
+zero, acervo de XMLs com eventos) ficam em `tests/helpers.py`, que os testes importam. O `tests/conftest.py` é do
 pytest: isola o ambiente do `.env` da máquina e guarda as fixtures.
 
 ## CI (GitHub Actions)
@@ -58,5 +61,8 @@ não usa segredos nem certificados.
   `test_build_templates.py` falha enquanto os modelos estiverem desatualizados.
 - Mudou a identidade da nota no registro (`emission_log.py`)? Atualize
   `test_emission_log.py`: é o teste que garante que nenhuma nota sai duas vezes.
+- Mudou o `analyze_xml.py` ou o `build_cards.py`? Rode `test_analyze_xml.py` e
+  `test_build_cards.py` juntos: as fichas usam a mesma leitura do acervo. Uma regra
+  nova de dados pessoais nas fichas precisa de um caso em `test_build_cards.py`.
 - Os testes usam só dados fictícios. Nunca coloque CNPJ, CPF, certificado ou XML de
   cliente real na pasta `tests/`.

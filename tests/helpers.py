@@ -41,6 +41,93 @@ def access_key(cnpj: str = ISSUER_CNPJ, number: int = 123, with_letters: bool = 
     return key[:-5] + "CGBU7" if with_letters else key
 
 
+def write_files(root: Path, files: dict[str, bytes]) -> Path:
+    # Grava cada arquivo no caminho relativo à raiz, criando as pastas
+    for relative, content in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    return root
+
+
+def archive_note(key: str, number: int = 1, issuer: str = ISSUER_CNPJ, issuer_name: str = "EMPRESA EXEMPLO LTDA",
+                 taker_cnpj: str | None = TAKER_CNPJ, taker_cpf: str | None = None,
+                 taker_name: str = "CLIENTE EXEMPLO SA", taker_country: str | None = None,
+                 competence: str = "2026-11-01", service_code: str = "170601", municipal_code: str | None = "001",
+                 nbs: str | None = "123012200", description: str = "Consultoria em gestão",
+                 value: str = "1000.00", service_country: str | None = None, withheld_rate: str | None = None,
+                 simples_rate: str | None = "8.39", tax_option: str = "3", layout: str = "1.01",
+                 status: str = "100", work_site: tuple[str, str] | None = None) -> bytes:
+    # NFS-e do acervo baixado do portal, com os campos que o analyze_xml.py lê. O tomador é
+    # o CNPJ, o CPF ou, com taker_country, um tomador no exterior sem NIF; sem nenhum dos
+    # três, a nota fica sem tomador
+    if taker_country:
+        taker = (f"<toma><cNaoNIF>1</cNaoNIF><xNome>{taker_name}</xNome>"
+                 f"<end><endExt><cPais>{taker_country}</cPais><cEndPost>10001</cEndPost>"
+                 f"<xCidade>Nova York</xCidade><xEstProvReg>NY</xEstProvReg></endExt></end></toma>")
+    elif taker_cpf:
+        taker = f"<toma><CPF>{taker_cpf}</CPF><xNome>{taker_name}</xNome></toma>"
+    elif taker_cnpj:
+        taker = f"<toma><CNPJ>{taker_cnpj}</CNPJ><xNome>{taker_name}</xNome></toma>"
+    else:
+        taker = ""
+    place = (f"<cPaisPrestacao>{service_country}</cPaisPrestacao>" if service_country
+             else "<cLocPrestacao>3304557</cLocPrestacao>")
+    municipal = f"<cTribMun>{municipal_code}</cTribMun>" if municipal_code else ""
+    nbs_xml = f"<cNBS>{nbs}</cNBS>" if nbs else ""
+    trade = ("<comExt><mdPrestacao>1</mdPrestacao><vincPrest>0</vincPrest><tpMoeda>220</tpMoeda>"
+             "<vServMoeda>200.00</vServMoeda><mecAFComexP>01</mecAFComexP><mecAFComexT>01</mecAFComexT>"
+             "<movTempBens>1</movTempBens><mdic>0</mdic></comExt>") if (service_country or taker_country) else ""
+    work = (f"<obra><end><CEP>{work_site[0]}</CEP><nro>{work_site[1]}</nro></end></obra>"
+            if work_site else "")
+    retention = (f"<tpRetISSQN>2</tpRetISSQN><pAliq>{withheld_rate}</pAliq>" if withheld_rate
+                 else "<tpRetISSQN>1</tpRetISSQN>")
+    simples = f"<totTrib><pTotTribSN>{simples_rate}</pTotTribSN></totTrib>" if simples_rate else ""
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<NFSe versao="{layout}" xmlns="http://www.sped.fazenda.gov.br/nfse">
+  <infNFSe Id="NFS{key}">
+    <nNFSe>{number}</nNFSe>
+    <xTribNac>Consultoria</xTribNac>
+    <verAplic>teste</verAplic>
+    <cStat>{status}</cStat>
+    <dhProc>{competence}T10:00:00-03:00</dhProc>
+    <emit><CNPJ>{issuer}</CNPJ><xNome>{issuer_name}</xNome></emit>
+    <DPS versao="{layout}">
+      <infDPS Id="DPS{key[:45]}">
+        <tpAmb>1</tpAmb>
+        <nDPS>{number}</nDPS>
+        <dCompet>{competence}</dCompet>
+        <prest><CNPJ>{issuer}</CNPJ><regTrib><opSimpNac>{tax_option}</opSimpNac><regApTribSN>1</regApTribSN><regEspTrib>0</regEspTrib></regTrib></prest>
+        {taker}
+        <serv>
+          <locPrest>{place}</locPrest>
+          <cServ><cTribNac>{service_code}</cTribNac>{municipal}<xDescServ>{description}</xDescServ>{nbs_xml}</cServ>
+          {trade}{work}
+        </serv>
+        <valores><vServPrest><vServ>{value}</vServ></vServPrest><trib><tribMun><tribISSQN>1</tribISSQN>{retention}</tribMun>{simples}</trib></valores>
+      </infDPS>
+    </DPS>
+  </infNFSe>
+</NFSe>
+""".encode()
+
+
+def archive_event(key: str, kind: str = "101101", reason: str = "Erro na emissão") -> bytes:
+    # Evento do acervo: 101101 cancelamento, 105102 cancelamento por substituição
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<evento versao="1.01" xmlns="http://www.sped.fazenda.gov.br/nfse">
+  <infEvento Id="EVT{key}{kind}001">
+    <pedRegEvento versao="1.01">
+      <infPedReg Id="PRE{key}{kind}001">
+        <chNFSe>{key}</chNFSe>
+        <e{kind}><xDesc>Cancelamento de NFS-e</xDesc><xMotivo>{reason}</xMotivo></e{kind}>
+      </infPedReg>
+    </pedRegEvento>
+  </infEvento>
+</evento>
+""".encode()
+
+
 def nfse_xml(key: str, number: str = "123", issuer: str = "EMPRESA EXEMPLO LTDA",
              taker: str | None = "CLIENTE EXEMPLO SA", environment: str = "2") -> bytes:
     # XML mínimo de uma NFS-e (leiaute 1.01), com só os campos que o RPA lê
