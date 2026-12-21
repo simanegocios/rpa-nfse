@@ -13,6 +13,7 @@ Todos os comandos rodam no PowerShell, na pasta do projeto, com o Python do venv
 | Usar o portal à mão e gravar fluxos | [portal.md](portal.md) | `open_portal.py`, `record_session.py`, `playwright codegen` |
 | Consultas e relatórios | [consultas.md](consultas.md) | `check_emissions.py`, `analyze_xml.py`, `build_cards.py`, `check_gov_docs.py` |
 | Modelos de planilha | [planilhas.md](planilhas.md) | `build_templates.py` |
+| Testes automatizados e CI | [testes.md](testes.md) | `pytest`, `ruff` |
 
 ## Ambiente: homologação ou produção
 

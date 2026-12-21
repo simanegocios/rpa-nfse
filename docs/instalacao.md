@@ -19,6 +19,9 @@ py -3.11 -m venv .venv
 Depois de atualizar o projeto (`git pull`), rode o `pip install -r requirements.txt`
 de novo se o `requirements.txt` tiver mudado.
 
+Quem desenvolve instala também o `requirements-dev.txt` (pytest e ruff), para rodar
+os testes: ver [testes.md](testes.md).
+
 ## Configuração (`.env`)
 
 Copie o `.env.example` para `.env` e ajuste. As variáveis principais:
