@@ -1,0 +1,528 @@
+{
+  "paginas": {
+    "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual": "18/12/2026 16:40",
+    "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc": "18/12/2026 22:33"
+  },
+  "documentos": [
+    {
+      "nome": "anexo-a-municipio-ibge-paises-iso2-snnfse-v1.00-20251210.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-a-municipio-ibge-paises-iso2-snnfse-v1.00-20251210.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": "Anexo A",
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": "2026-12-21",
+      "sha256": "238b715ab2dcc2c9e0857c44d69048e0af806b45ec8499568342de4a37f4419d"
+    },
+    {
+      "nome": "anexo-b-nbs2-lista-servico-nacional-snnfse-v1.01-20260122.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-b-nbs2-lista-servico-nacional-snnfse-v1.01-20260122.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": "Anexo B",
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": "2026-12-21",
+      "sha256": "e74b0be8ad204e458932efb1716225a3fb5703a84e5475ce5c4c6789d1c61b1a"
+    },
+    {
+      "nome": "anexo-c-indop-ibscbs-snnfse-v1.01.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-c-indop-ibscbs-snnfse-v1.01.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo-i-sefin-adn-dps-nfse-snnfse-v1-02-20261210.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-i-sefin-adn-dps-nfse-snnfse-v1-02-20261210.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": "Anexo I",
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": "2026-12-21",
+      "sha256": "8cfdca673129cba16ec570a6cc87a13251b367f14947f7e6c11e6f82ca068f6a"
+    },
+    {
+      "nome": "anexo-i-sefin-adn-dps-nfse-snnfse-v1.01-20260209.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-i-sefin-adn-dps-nfse-snnfse-v1.01-20260209.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": "Anexo I",
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": "2026-12-21",
+      "sha256": "de5bc492959eadc8bfa7540e16939995924f2188f743648eaf84d3b31e9eeb7c"
+    },
+    {
+      "nome": "anexo-i-sefin-adn-dps-nfse-snnfse-v1.02-20261208.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-i-sefin-adn-dps-nfse-snnfse-v1.02-20261208.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": "Anexo I",
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo-ii-sefin-adn-pedregevt-evt-snnfse-v1.01-20260122.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-ii-sefin-adn-pedregevt-evt-snnfse-v1.01-20260122.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo-ii-sefin-adn-pedregevt-evt-snnfse-v1.02-20261208.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-ii-sefin-adn-pedregevt-evt-snnfse-v1.02-20261208.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo-iii-cnc-snnfse-v1.00-20251216.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-iii-cnc-snnfse-v1.00-20251216.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo-iv-adn-snnfse-v1.00-20251216.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-iv-adn-snnfse-v1.00-20251216.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo-v-painel-adm-municipal-snnfse-v1.00-20251216.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/anexo-v-painel-adm-municipal-snnfse-v1.00-20251216.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo_viii-tabela-correlacao-v01-02-00-20261026.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexo_viii-tabela-correlacao-v01-02-00-20261026.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexo_x-snnfsedigi-v1-00-1.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexo_x-snnfsedigi-v1-00-1.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-00-01.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-00-01.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-01-01.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-01-01.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-01-02.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-01-02.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-01-03-nt004.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/anexovi-leiautesrn_rtc_ibscbs-v1-01-03-nt004.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-02-00.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-02-00.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-03-00-2013-nt007.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-03-00-2013-nt007.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-04-01-nt009.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-04-01-nt009.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovi-leiautesrn_rtc_ibscbs-v1-04-02-nt009.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovi-leiautesrn_rtc_ibscbs-v1-04-02-nt009.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovii-indop_ibscbs_v1-00-00.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovii-indop_ibscbs_v1-00-00.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovii-indop_ibscbs_v1-01-00.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovii-indop_ibscbs_v1-01-00.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovii-indop_ibscbs_v1-02-00.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovii-indop_ibscbs_v1-02-00.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexovii-indop_ibscbs_v1-03-00-nt009.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexovii-indop_ibscbs_v1-03-00-nt009.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "anexoviii-correlacaoitemnbsindopcclasstrib_ibscbs_v1-00-00.xlsx",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/anexoviii-correlacaoitemnbsindopcclasstrib_ibscbs_v1-00-00.xlsx",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "esquemas-xsd-v1.01-20260209.zip",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.01-20260209.zip",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "esquemas-xsd-v1.02-20261208.zip",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/esquemas-xsd-v1.02-20261208.zip",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": "Esquemas XSD",
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": "2026-12-21",
+      "sha256": "1674752917cda3f7d7ba318c4550e2dd9a1c5af93009680f24f42616db4529e3"
+    },
+    {
+      "nome": "guia-emissor-publico-nacional-web-snnfse-erv-v1.4-20261208.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/guia-emissor-publico-nacional-web-snnfse-erv-v1.4-20261208.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "guia-painel-administrativo-municipal-snnfse-v1.4-20261208.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/guia-painel-administrativo-municipal-snnfse-v1.4-20261208.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-api-adn-snnfse-v1-1-20261103.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "manual-contribuintes-emissor-publico-api-emissao-decisao-administrativa-judicial-v1.0-20260126.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-emissor-publico-api-emissao-decisao-administrativa-judicial-v1.0-20260126.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "manual-contribuintes-emissor-publico-api-snnfse-v1.0-20250317.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-contribuintes-emissor-publico-api-snnfse-v1.0-20250317.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "manual-municipios-api-adn-snnfse-v2.0-20251125.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-municipios-api-adn-snnfse-v2.0-20251125.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "manual-municipios-cnc-api-snnfse-v1.0-20250325.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-municipios-cnc-api-snnfse-v1.0-20250325.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "manual-municipios-emissor-publico-api-snnfse-v1.0-20250317.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/manual-municipios-emissor-publico-api-snnfse-v1.0-20250317.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nfse-esquemas_xsd-rtc-v1-00-20251210.zip",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/nfse-esquemas_xsd-rtc-v1-00-20251210.zip",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nota-tecnica-001-se-cgnfse-novo-layout-rtc.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nota-tecnica-001-se-cgnfse-novo-layout-rtc.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nota-tecnica-009-se-cgnfs-e-v-1-01.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nota-tecnica-009-se-cgnfs-e-v-1-01.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-003-1-2-se-cgnfse-novo-layout-rtc.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-003-1-2-se-cgnfse-novo-layout-rtc.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-004-se-cgnfse-novo-layout-rtc-v2-00-20251210.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita/nt-004-se-cgnfse-novo-layout-rtc-v2-00-20251210.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-004-se-cgnfse-novo-layout-rtc.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-004-se-cgnfse-novo-layout-rtc.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-005-se-cgnfse-novo-layout-rtc.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-005-se-cgnfse-novo-layout-rtc.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-006-se-cgnfse-leiaute-nfse-via.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-006-se-cgnfse-leiaute-nfse-via.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-007-se-cgnfse-v1-0.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-007-se-cgnfse-v1-0.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-008-se-cgnfse-danfse-20260505.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260505.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": "NT 008",
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-008-se-cgnfse-danfse-20260714-v1-02.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": "NT 008",
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-008-se-cgnfse-danfse-20261215-v-1-03-01.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20261215-v-1-03-01.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": "NT 008",
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": "2026-12-21",
+      "sha256": "3a40559653db1cf789497efb5498fc9f40aab5d4ec24006274128a66a4b75949"
+    },
+    {
+      "nome": "nt-009-se-cgnfse-v1-02.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-009-se-cgnfse-v1-02.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-010-se-cgnfse-leiaute-nfse-via-v-1.00.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/nfs-e-via/documentacao-tecnica/notas-tecnicas/nt-010-se-cgnfse-leiaute-nfse-via-v-1.00.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "nt-011-se-cgnfse-v1-0.pdf",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-011-se-cgnfse-v1-0.pdf",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": true,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    },
+    {
+      "nome": "pl_nfse_nt04_rtcv101-esquemas.zip",
+      "url": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/pl_nfse_nt04_rtcv101-esquemas.zip",
+      "pagina": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
+      "acompanhado": null,
+      "no_texto": false,
+      "visto_em": "2026-12-21",
+      "baixado_em": null,
+      "sha256": null
+    }
+  ]
+}

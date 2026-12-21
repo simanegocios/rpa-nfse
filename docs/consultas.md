@@ -168,6 +168,35 @@ planilha. Uma ficha aprovada e sem pendência não aparece.
 - Ficha salva fora de UTF-8 (ANSI, por exemplo) vira aviso e não é lida nem alterada:
   salve-a de novo como UTF-8.
 
+## `check_gov_docs.py`: documentação oficial da NFS-e
+
+Confere se o gov.br publicou versão nova dos anexos, das notas técnicas e dos esquemas
+XSD, nas páginas "Documentação atual" e "RTC". Não usa certificado nem depende do
+`AMBIENTE`: os arquivos são públicos. Rode antes de usar um anexo (por exemplo, para a
+base de erros) e quando sair uma nota técnica.
+
+```powershell
+# Só conferir, sem gravar nada
+.venv\Scripts\python.exe check_gov_docs.py
+
+# Baixar os documentos acompanhados que faltam
+.venv\Scripts\python.exe check_gov_docs.py --baixar
+```
+
+- Acompanhados: Anexo I (regras e códigos de erro), Anexo A (municípios e países),
+  Anexo B (NBS e lista de serviços), NT 008 (DANFSe) e esquemas XSD a partir da 1.02. Os
+  outros aparecem na lista quando são novos, mas não são baixados.
+- Os arquivos ficam em [`gov-docs/`](gov-docs/LEIAME.md), com a URL e a data de download
+  de cada um. Versão nova entra ao lado da anterior, e nenhum documento é sobrescrito.
+- Sai com código 1 se faltar baixar um documento acompanhado ou se houver problema: sem
+  rede, página com outro formato ou arquivo da pasta alterado.
+- A conferência compara os links, não o conteúdo: se o gov.br trocar um arquivo sem mudar
+  o nome, isso só aparece quando ele for baixado de novo.
+- "Só na listagem": o arquivo está na pasta do portal, mas o texto da página não aponta
+  mais para ele. Em geral é uma versão substituída.
+- Depois do `--baixar`, revise e versione a pasta inteira. Para conferir os arquivos, no
+  Git Bash: `cd docs/gov-docs && sha256sum -c SHA256SUMS`.
+
 ## Conferir uma nota específica
 
 Para ver o XML e o DANFSe de uma nota já emitida, sem abrir o portal:
