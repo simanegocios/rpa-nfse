@@ -168,6 +168,43 @@ planilha. Uma ficha aprovada e sem pendência não aparece.
 - Ficha salva fora de UTF-8 (ANSI, por exemplo) vira aviso e não é lida nem alterada:
   salve-a de novo como UTF-8.
 
+## `build_errors.py`: base de erros da NFS-e
+
+Gera um arquivo `.md` por código de erro (`E0372.md`), com a mensagem e a regra oficiais
+do Anexo I e espaço para o analista escrever **o que significa** e **como corrigir**.
+Ela serve ao analista e ao agente de IA que vai explicar as rejeições. Só lê arquivos
+locais: o Anexo é o mais novo de `docs/gov-docs/`.
+
+```powershell
+# Todos os códigos, em solicitacoes\erros, para revisão
+.venv\Scripts\python.exe build_errors.py
+
+# Só alguns códigos
+.venv\Scripts\python.exe build_errors.py E0312 E0372
+
+# Direto na pasta do Drive: só os códigos novos ganham arquivo
+.venv\Scripts\python.exe build_errors.py --saida "G:\...\biblioteca-nfse\_erros"
+
+# O que falta revisar ou aprovar
+.venv\Scripts\python.exe build_errors.py --pendentes --saida "G:\...\biblioteca-nfse\_erros"
+```
+
+- **Arquivo que já existe nunca é reescrito.** Edite fora do trecho "Regra oficial" e
+  registre a mudança em "Histórico de alterações". O arquivo pode ser renomeado, desde
+  que continue começando pelo código (`E0372 - obra.md`).
+- Saiu um Anexo novo: rode `check_gov_docs.py --baixar` e depois o `build_errors.py`. Ele
+  cria os códigos novos e lista os que mudaram, com a mensagem ou a regra nova, e os que
+  saíram do Anexo. Quem atualiza o arquivo é o analista: o aviso some quando o trecho
+  "Regra oficial" fica igual ao do Anexo.
+- A aprovação é a mesma das fichas: `status: aprovada`, `aprovada_por` e `aprovada_em`. O
+  `--pendentes` só conta os ainda não preenchidos, porque são centenas, e detalha os que
+  estão em revisão.
+- `conferida_na_emissao: não` no topo: a regra não é conferida na nota enviada pelo
+  prestador. Deixe esses por último.
+- Um erro que não está no Anexo I (ex.: `E2401`, da consulta pela API) pode ter um
+  arquivo escrito à mão na mesma pasta.
+- Em "Casos já vistos", nunca coloque nome, CPF ou CNPJ de cliente.
+
 ## `check_gov_docs.py`: documentação oficial da NFS-e
 
 Confere se o gov.br publicou versão nova dos anexos, das notas técnicas e dos esquemas

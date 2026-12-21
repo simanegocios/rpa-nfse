@@ -46,6 +46,12 @@ O guia de uso para pessoas, separado por finalidade, fica em [`docs/`](docs/READ
 # Fichas ainda não aprovadas pela equipe fiscal ou com "(a preencher)", sem ler o acervo nem gravar
 .venv\Scripts\python.exe build_cards.py --pendentes [--saida PASTA] [--empresas X.xlsx]
 
+# Base de erros da NFS-e: um .md por código, com a regra oficial do Anexo I mais novo de docs/gov-docs/.
+# Só cria os que faltam em --saida (padrão solicitacoes/erros) e avisa quando o Anexo mudou. Só lê arquivos locais
+.venv\Scripts\python.exe build_errors.py [CODIGO ...] [--saida PASTA] [--anexo arquivo.xlsx]
+# O que falta revisar ou aprovar, sem ler o Anexo nem gravar
+.venv\Scripts\python.exe build_errors.py --pendentes [--saida PASTA]
+
 # Renomear os DANFSe já baixados em DANFSE_DIR
 .venv\Scripts\python.exe rename_danfse.py
 
@@ -183,6 +189,12 @@ Os testes (`tests/`, ver "Testes e CI") cobrem o que não depende do portal. O p
   - Robustez: `find_cards` aceita CNPJ (14) ou CPF (11) do emissor no começo do nome; a criação nunca grava sobre um arquivo existente; ficha fora de UTF-8 vira aviso (`read_card`) e não é lida nem alterada.
   - `check_manual_names` confere os nomes em negrito de "Qual serviço usar" com a coluna `servico` (`normalize_text`) e só avisa.
   - Aprovação (#16): `status: rascunho | aprovada`, `aprovada_por` e `aprovada_em` (AAAA-MM-DD) no frontmatter. A ficha nova nasce `rascunho`; sem `status` (criada antes do campo), vale `rascunho`. Quem aprova é uma pessoa, editando o topo da ficha: o script nunca muda o status, nem no `--atualizar-historico`. `review_card` aponta status desconhecido, aprovada sem `aprovada_por`/`aprovada_em` válida, seções com "(a preencher)" fora do retrato do histórico e nomes de serviço que não existem; `--pendentes` (`list_pending`) lista o que não está aprovado sem pendência. O frontmatter é lido por `frontmatter`, só `chave: valor`, sem biblioteca de YAML.
+- `build_errors.py`: base de erros (`E0372.md`), para o analista e o futuro agente. Sem rede e sem certificado. Mesmo ciclo de vida das fichas, e reaproveita do `build_cards.py` o `CardText`, o `review_card` e os status.
+  - **Nunca reescreve um arquivo existente.** O arquivo é achado pelo código no começo do nome, e dois do mesmo código bloqueiam os dois. O trecho entre `<!-- anexo:inicio` e `<!-- anexo:fim -->` é a cópia da regra: a comparação com um Anexo novo só avisa (mensagem ou regra nova, código retirado), sem contar quebras de linha. A versão do Anexo fica no frontmatter, fora do trecho, para uma versão que não muda a regra não virar aviso.
+  - O Anexo é o mais novo do `fontes.json` (`latest_annex`), conferido pelo SHA-256. As abas são achadas pelo começo do nome e as colunas pelo cabeçalho, porque os dois mudam entre as versões; o que não é achado para o script.
+  - O Anexo é aberto duas vezes: `read_only=True` traz o valor escondido embaixo de uma célula mesclada, que o modo comum descarta (na v1.02, o `E0954` está embaixo do `E0949`); o modo comum traz as mesclas (caminho e campo do XML valem para as linhas de baixo) e as colunas ocultas (na v1.02, K a M são as antigas).
+  - `conferida_na_emissao`: a coluna V/X das regras conferidas na DPS do emitente prestador, o caso do RPA. `não informado` quando o Anexo não diz (como na aba de recepção).
+  - Um código pode ter mais de uma regra (`E0653`). Código fora do Anexo I (ex.: `E2401`, da consulta pela API) pode ter um arquivo escrito à mão, que o script não confere.
 - `check_gov_docs.py`: confere a documentação oficial no gov.br. Só `urllib` + `certifi`: sem certificado, sem `.env` e sem `AMBIENTE`.
   - `docs/gov-docs/`: os documentos oficiais sem alteração (CC BY-ND 3.0), com `fontes.json` (manifesto: URL, página, data em que foi visto e baixado, SHA-256), `SHA256SUMS` e `LEIAME.md`. Os três índices são **gerados** pelo `--baixar`: não edite à mão. O `.gitattributes` desliga a conversão de fim de linha na pasta, porque com CRLF o `sha256sum -c` falha.
   - Acompanhados (`TRACKED`): Anexo I, Anexo A, Anexo B, NT 008 e esquemas XSD a partir da 1.02. Só eles são baixados e contam para o código 1; os outros só são listados. Para acompanhar mais um, acrescente em `TRACKED`.
@@ -297,12 +309,13 @@ Os arquivos em `certificados/` seguem o padrão `<CNPJ>-<Razao-Social>.pfx`.
 
 ## Testes e CI
 
-- `tests/` (pytest; guia em [`docs/testes.md`](docs/testes.md)): parsers, leitura da planilha e herança da planilha de empresas (`invoices.py`), modelos versionados em dia com o `build_templates.py`, registro de emitidas (`emission_log.py`), certificados (`certificates.py`), API da SEFIN (`nfse_api.py`), DANFSe (`danfse_pdf.py` e `danfse.py`), `config.environment()`, análise do acervo (`analyze_xml.py`), fichas (`build_cards.py`) e documentação oficial (`check_gov_docs.py`). Nada do Playwright: o `main.py`, o `portal.py` e o `check_emissions.py` não são importados.
+- `tests/` (pytest; guia em [`docs/testes.md`](docs/testes.md)): parsers, leitura da planilha e herança da planilha de empresas (`invoices.py`), modelos versionados em dia com o `build_templates.py`, registro de emitidas (`emission_log.py`), certificados (`certificates.py`), API da SEFIN (`nfse_api.py`), DANFSe (`danfse_pdf.py` e `danfse.py`), `config.environment()`, análise do acervo (`analyze_xml.py`), fichas (`build_cards.py`), base de erros (`build_errors.py`) e documentação oficial (`check_gov_docs.py`). Nada do Playwright: o `main.py`, o `portal.py` e o `check_emissions.py` não são importados.
 - Sem rede, sem certificado real e sem o `.env` da máquina: o `conftest.py` fixa `AMBIENTE=homologacao`, `EMIT_NFSE=false` e uma `DANFSE_DIR` temporária **antes** de importar o projeto (o `load_dotenv` não sobrescreve o que já está no ambiente). Quem grava arquivo usa o `tmp_path` do pytest. Dados e funções de apoio que os testes importam ficam em `tests/helpers.py`, não no `conftest.py`, que fica só com o ambiente e as fixtures.
 - Dados só fictícios: o CNPJ 11.222.333/0001-81, o tomador e a nota dos modelos versionados, o XML de `nfse_xml()` e o acervo de `archive_note()`/`archive_event()` (`tests/helpers.py`; CPF `123.456.789-00`, com dígitos inválidos de propósito) e certificados autoassinados gerados no teste (`make_pfx`, com o otherName ICP-Brasil e a opção 3DES dos `.pfx` antigos). Nunca coloque dado de cliente em `tests/`.
 - A API é testada trocando `nfse_api.get` (o pedido HTTP) por respostas fixas com `monkeypatch`; o mTLS de verdade só é exercido no `download_xml.py`.
 - `test_invoices_planilha.py` parte do `notas.exemplo.xlsx` e troca células com o openpyxl (a letra da coluna vem do cabeçalho). Para apagar uma célula, atribua `cell.value = None`: `sheet.cell(..., value=None)` não apaga. `test_invoices_empresas.py` monta as planilhas do zero com `write_xlsx` (`tests/helpers.py`), só com as colunas do caso.
 - `test_analyze_xml.py` e `test_build_cards.py` montam o acervo no `tmp_path` (`write_files`) e rodam o `main()` com `sys.argv` trocado pelo `monkeypatch`, sempre com `--saida` e `--empresas` no `tmp_path`. As fichas são conferidas byte a byte: o que não pode mudar é comparado com `read_bytes()`.
+- `test_build_errors.py` monta um Anexo I no `tmp_path` e, no fim, lê o versionado em `docs/gov-docs/`. A contagem de códigos (494 + 13) é fixa de propósito: Anexo novo pede conferência antes de atualizar o número.
 - `test_check_gov_docs.py` troca `check_gov_docs.fetch` por um portal simulado (`Portal`) e `DOCS_DIR` pelo `tmp_path`. O último teste confere os documentos versionados com o `SHA256SUMS` e o `fontes.json`; na CI do Windows, ele também valida o `.gitattributes`.
 - `test_build_templates.py` roda o `build_templates.py` numa pasta temporária e compara os valores com os modelos versionados: mudou o script, gere e versione os modelos. Também confere que as notas do modelo, escritas só com o que muda a cada nota (e a alíquota do Simples, que difere entre elas), dão o mesmo resultado com o `empresas.exemplo.xlsx`.
 - Lint: ruff só com `E4`, `E7`, `E9` e `F` (`pyproject.toml`), erros de verdade sem regras de estilo.
