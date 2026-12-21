@@ -2,8 +2,8 @@
 
 Os testes conferem as regras que **não dependem do portal**: a validação da planilha,
 o registro que impede nota duplicada, a conferência dos certificados, a leitura da
-API da SEFIN, o DANFSe gerado do XML, a análise do acervo de XMLs e as fichas de
-serviço. Eles não usam rede, certificado real nem o
+API da SEFIN, o DANFSe gerado do XML, a análise do acervo de XMLs, as fichas de
+serviço e a conferência da documentação oficial. Eles não usam rede, certificado real nem o
 `.env` da máquina, e nada neles emite nota.
 
 O preenchimento no navegador (`main.py`) continua sendo validado à mão na
@@ -41,6 +41,7 @@ O preenchimento no navegador (`main.py`) continua sendo validado à mão na
 | `tests/test_config.py` | `AMBIENTE` inválido para o script |
 | `tests/test_analyze_xml.py` | A análise do acervo: tipo do XML pela raiz, notas canceladas e substituídas, emitida × recebida, serviços agrupados só pelos campos fiscais e a comparação com a planilha de empresas |
 | `tests/test_build_cards.py` | As fichas: ficha existente nunca reescrita, `--atualizar-historico` só no trecho gerado (com BOM e CRLF), dados pessoais fora da ficha, aprovação e `--pendentes` |
+| `tests/test_check_gov_docs.py` | A documentação oficial, com um portal simulado: só lê sem `--baixar`, versão nova ao lado da anterior, nada sobrescrito, página mudada é erro. Confere também os arquivos versionados com o `SHA256SUMS` |
 
 Os dados fictícios e as funções de apoio (XML, chave de acesso, planilha montada do
 zero, acervo de XMLs com eventos) ficam em `tests/helpers.py`, que os testes importam. O `tests/conftest.py` é do
