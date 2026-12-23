@@ -1,13 +1,14 @@
 # Testes automatizados e CI
 
 Os testes conferem as regras que **não dependem do portal**: a validação da planilha,
-o registro que impede nota duplicada, a conferência dos certificados, a leitura da
+o registro que impede nota duplicada e a ordem em que ele é gravado, a conferência dos certificados, a leitura da
 API da SEFIN, o DANFSe gerado do XML, a análise do acervo de XMLs, as fichas de
 serviço e a conferência da documentação oficial. Eles não usam rede, certificado real nem o
 `.env` da máquina, e nada neles emite nota.
 
 O preenchimento no navegador (`main.py`) continua sendo validado à mão na
-**homologação**, como descrito no [`CLAUDE.md`](../CLAUDE.md).
+**homologação**, como descrito no [`CLAUDE.md`](../CLAUDE.md). Do `main.py`, os testes
+cobrem só a ordem de emissão e registro (`emit_invoice`), com as etapas simuladas.
 
 ## Rodar na máquina
 
@@ -35,6 +36,7 @@ O preenchimento no navegador (`main.py`) continua sendo validado à mão na
 | `tests/test_invoices_empresas.py` | A planilha de empresas: herança Notas → Serviço → Empresa, `-` desligando a herança, tomador nunca da aba Empresas, qual serviço a nota usa, obra em bloco |
 | `tests/test_build_templates.py` | Os modelos versionados estão em dia com o `build_templates.py`, e os dois modelos juntos dão as mesmas notas do modelo completo |
 | `tests/test_emission_log.py` | O registro de emitidas: o que já saiu é pulado, o que entra na identidade da nota, `a confirmar`, possível duplicata e registro antigo |
+| `tests/test_emit_invoice.py` | A ordem do `emit_invoice`: a nota está no registro antes do XML e do DANFSe, falha ou Ctrl+C na emissão vira `a confirmar`, sem a chave o script para, falha no XML ou no DANFSe gerado só avisa |
 | `tests/test_certificates.py` | Certificados gerados no próprio teste: CNPJ do SubjectAltName e do CN, `.pfx` antigo (3DES), senha errada, vencido, de outra empresa |
 | `tests/test_nfse_api.py` | A chave de acesso, as mensagens de erro da API, a resposta simulada (sem rede), a marca d'água e a gravação do XML sem sobrescrever |
 | `tests/test_danfse.py` | O PDF gerado de um XML fictício, lido de volta: nome do arquivo, tarja de homologação, "CANCELADA" e nada sobrescrito |
@@ -66,6 +68,8 @@ não usa segredos nem certificados.
   `test_build_templates.py` falha enquanto os modelos estiverem desatualizados.
 - Mudou a identidade da nota no registro (`emission_log.py`)? Atualize
   `test_emission_log.py`: é o teste que garante que nenhuma nota sai duas vezes.
+- Mudou o `emit_invoice` (`main.py`)? Atualize `test_emit_invoice.py`. O registro vem
+  logo depois da emissão e da leitura da chave, antes de qualquer download.
 - Mudou o `analyze_xml.py` ou o `build_cards.py`? Rode `test_analyze_xml.py` e
   `test_build_cards.py` juntos: as fichas usam a mesma leitura do acervo. Uma regra
   nova de dados pessoais nas fichas precisa de um caso em `test_build_cards.py`.
