@@ -41,6 +41,7 @@ O preenchimento no navegador (`main.py`) continua sendo validado à mão na
 | `tests/test_config.py` | `AMBIENTE` inválido para o script |
 | `tests/test_analyze_xml.py` | A análise do acervo: tipo do XML pela raiz, notas canceladas e substituídas, emitida × recebida, serviços agrupados só pelos campos fiscais e a comparação com a planilha de empresas |
 | `tests/test_build_cards.py` | As fichas: ficha existente nunca reescrita, `--atualizar-historico` só no trecho gerado (com BOM e CRLF), dados pessoais fora da ficha, aprovação e `--pendentes` |
+| `tests/test_build_errors.py` | A base de erros: arquivo existente nunca reescrito, Anexo novo só avisa, nenhum código do Anexo perdido (células mescladas), `--pendentes`. Confere também o Anexo I versionado |
 | `tests/test_check_gov_docs.py` | A documentação oficial, com um portal simulado: só lê sem `--baixar`, versão nova ao lado da anterior, nada sobrescrito, página mudada é erro. Confere também os arquivos versionados com o `SHA256SUMS` |
 
 Os dados fictícios e as funções de apoio (XML, chave de acesso, planilha montada do
